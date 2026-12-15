@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "site": "doubao",
+  "origin": "https://www.doubao.com",
+  "operations": {
+    "editor": "textarea.semi-input-textarea, textarea, [contenteditable='true'][role='textbox'], [contenteditable='true'][data-placeholder]",
+    "send": "[data-testid='chat_input_send_button'], [data-testid='send_button'], button[aria-label='发送'], button[title='发送'], [role='button'][aria-label='发送'], button[aria-label='Send']",
+    "composer": "",
+    "attachments": "",
+    "reply": "[data-testid*='assistant'], [data-message-role='assistant'], [data-role='assistant'], [class*='markdown']"
+  }
+}

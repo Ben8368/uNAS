@@ -1,0 +1,35 @@
+{
+  "version": "0.0.1",
+  "title": "AutoOAI",
+  "description": "AutoOAI 地点核验工作流。请安装小红书和豆包应用完成网站适配。",
+  "minimumHostVersion": "0.0.1",
+  "runtime": "workflow",
+  "requires": ["images.search.v1", "ai.vision.v1"],
+  "dependencies": [
+    "xhs-adapter",
+    "doubao-adapter"
+  ],
+  "id": "location-check",
+  "sourceDirectory": "auto-oai",
+  "schemaVersion": 1,
+  "kernelApi": 1,
+  "osApi": 1,
+  "category": "实用效率",
+  "hostApiVersion": 2,
+  "capabilities": [
+    "location.check"
+  ],
+  "entry": "location-check.json",
+  "background": "src/background.ts",
+  "validator": "src/definition.ts",
+  "labels": {
+    "location.check": "使用已授权的网站驱动和签名 Wasm 执行地点核验"
+  },
+  "legacyBefore": "1.1.0",
+  "ui": "App.tsx",
+  "window": {
+    "width": 960,
+    "height": 640
+  },
+  "icon": "icon.png"
+}

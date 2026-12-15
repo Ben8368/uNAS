@@ -1,0 +1,70 @@
+# uNAS
+
+uNAS 是浏览器工作台，由 **WebKernel** 引导内核与 **WebOS** 用户态系统组成。内核、系统镜像、应用、驱动及 Wasm 从同一仓库独立构建和发布。uNAS 的各类发行产物均从 `0.0.1` 起编号，扩展版本等于内核版本。
+
+```text
+uNAS/
+├── kernel/       WebKernel · 引导、HAL、IPC、运行时、加载、验签、存储和恢复
+├── system/       WebOS · shell、app-center、services、settings、resources
+├── drivers/      xhs、doubao
+├── apps/         auto-oai、file-manager、downloads 及沙箱应用
+├── core/         Rust Cargo 工程和 Wasm 源码
+├── sdk/          系统调用及应用 ABI
+├── packages/     共享 SDK、解析工具与界面组件
+├── registry/     发行目录和 Core 运行配置
+├── scripts/      独立构建、签名及发行工具
+├── tests/        内核、用户态、契约和 Chromium 测试
+└── .github/      CI、发行和 Pages 工作流
+```
+
+开发约定见根目录的 [AGENTS.md](AGENTS.md)，架构、安装和发布流程见[项目文档](docs/README.md)。
+
+## 本地开发
+
+```powershell
+npm run deps
+npm test
+npm run typecheck
+npm run build
+```
+
+`npm run build` 分别生成 `dist/WebKernel/` 与 `dist/preview/WebOS-v<版本>.pat`。`npm run build:kernel` 只编译 `kernel/`。`npm run build:apps` 和 `npm run build:drivers` 输出测试签名的独立套件。`npm run build:core` 使用 `core/rust-toolchain.toml` 构建 Wasm，`npm run build:core-preview` 另外生成测试签名的运行清单，`npm run build:all` 构建全部组件。
+
+本地验收时，把同次预览构建的系统公钥交给内核，并在 Chrome 开发者模式加载扩展。打开 `workspace.html#recovery`，选择同次生成的 PAT。`dist/BootDemo.html` 可以直接打开查看引导界面。
+
+```powershell
+$env:SYSTEM_PUBLIC_KEY_B64 = Get-Content -Raw dist/preview/preview.spki
+npm run build:kernel
+```
+
+先运行 `npm run build:core`，再用 `npm run test:contract` 验证同仓 SDK、ABI 和权限。`npm run test:browser` 使用 Playwright 验证扩展引导、应用中心、队列、离线启动、补丁和恢复，可用 `PLAYWRIGHT_MODULE` 与 `CHROMIUM_EXECUTABLE` 指定本地工具位置。
+
+## 安装与更新
+
+安装签名 ZIP 后首次打开 uNAS，WebKernel 从发行通道验证并安装 WebOS PAT。已安装的系统优先从本地启动。后续更新在后台检查，可用补丁优先重建签名镜像，补丁缺失或校验失败时下载完整 PAT。候选镜像进入备用槽。启动失败时回到仍受信任的旧槽。应用及网站驱动在应用中心按需安装。扩展本身通过 Chrome 开发者模式手动更新。
+
+更新扩展时使用同一扩展公钥、安装目录和浏览器配置文件。系统镜像、应用包和任务队列分别存储。
+
+## 发行
+
+源码和正式签名资产由同一个 GitHub 仓库管理。公开下载使用 GitHub Pages。Pages 工作流从私有 Releases 读取白名单内的资产，校验摘要与发行索引后部署静态目录。仓库需要支持从私有仓库部署公开 Pages 的 GitHub 套餐，并将发布源设为 GitHub Actions。参阅 [GitHub Pages 自定义工作流](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)。
+
+| 发行入口 | 产物 | 版本来源 |
+| --- | --- | --- |
+| 稳定 Release `v<版本>` | 签名 `WebKernel-v<版本>.zip` | `kernel/package.json` |
+| 稳定 Release `os-v<版本>` | 签名 `WebOS-v<版本>.pat`，有可用基线时生成 `.patch` | `system/package.json` |
+| 稳定 Release `core-v<版本>` | `core.wasm` 和签名运行清单 | `core/Cargo.toml` |
+| `Sign app distribution` | 应用及网站适配器 `.wpk` 和签名应用目录 | 各模块的 `app.manifest.json` |
+| `Sign driver distribution` | 独立搜索驱动和签名目录 | `drivers/xhs/driver.json` |
+
+正式构建入口集中在根目录。`package:kernel` 生成签名内核 ZIP，`package:pat` 生成签名系统镜像，`package:wpk` 构建应用与站点适配包。已有两份签名 PAT 时，可通过 `npm run package:patch -- <基准PAT> <目标PAT>` 生成补丁，使用 `SYSTEM_PUBLIC_KEY_B64` 复核两个镜像。
+
+稳定应用和驱动目录由 `apps-stable` 与 `drivers-stable` 提供。WebKernel 正式发布后，将摘要中的 `releasedAt` 和构建 ID 登记到 `registry/runtime-config.json`。
+
+### 首次发行
+
+1. 在目标仓库建立 `main` 源码基线，配置各组件的发布环境、签名公钥和私钥，以及 GitHub Pages 的 GitHub Actions 发布源。对外提供下载前，准备与各发行产物对应的源码获取方式。密钥配置见 [WebKernel](docs/webkernel.md#发布)、[系统镜像](docs/architecture.md#发布步骤)、[Core](docs/webos.md#发布-core)、[应用](docs/app-distribution.md)和[驱动](docs/driver-distribution.md)。
+2. 发布并验证 WebOS 的 `os-v0.0.1` 和 `os-stable`，发布 Core 的 `core-v0.0.1`，再签发应用目录和独立驱动目录。Pages 组装依赖稳定系统通道及对应 PAT、运行配置指定的 Core 资产和有效的应用目录。
+3. 发布并验证 WebKernel 的 `v0.0.1`。使用发行工作流回读复核后的摘要登记该版本的发布时间和构建 ID，等待 Pages 部署完成。检查下载页与 `runtime-config.json` 已更新，再从签名 ZIP 按[安装步骤](docs/webkernel.md#安装和升级)验证首次启动。
+
+签名环境、公钥及发布检查见 [WebKernel](docs/webkernel.md)、[WebOS](docs/webos.md)和[系统协议](docs/architecture.md)。预计公开下载地址为 `https://ben8368.github.io/uNAS/`。桌面在扩展沙箱运行，正式镜像交付编译后的客户端资源。客户端运行产物可以被分析。源码采用 [AGPL-3.0-only](LICENSE)，对外发行前需落实对应源码的提供方式。

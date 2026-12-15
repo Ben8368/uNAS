@@ -1,0 +1,21 @@
+{
+  "version": "0.0.1",
+  "title": "文件管理",
+  "description": "文件管理界面预览。",
+  "minimumHostVersion": "0.0.1",
+  "runtime": "desktop",
+  "hostApiVersion": 4,
+  "capabilities": [],
+  "id": "workspace-settings",
+  "sourceDirectory": "file-manager",
+  "schemaVersion": 1,
+  "kernelApi": 1,
+  "osApi": 1,
+  "category": "备份同步",
+  "ui": "App.tsx",
+  "window": {
+    "width": 960,
+    "height": 640
+  },
+  "icon": "icon.png"
+}

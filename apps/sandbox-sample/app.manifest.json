@@ -1,0 +1,18 @@
+{
+  "version": "0.0.1",
+  "title": "安全中心",
+  "icon": "icon.png",
+  "description": "查看工作台的沙箱与浏览器能力状态，并读取授权范围内的合成测试记录。",
+  "minimumHostVersion": "0.0.1",
+  "runtime": "javascript",
+  "hostApiVersion": 3,
+  "capabilities": [
+    "host.capabilities",
+    "sample.records"
+  ],
+  "id": "sandbox-sample",
+  "schemaVersion": 1,
+  "kernelApi": 1,
+  "osApi": 1,
+  "category": "实用效率"
+}

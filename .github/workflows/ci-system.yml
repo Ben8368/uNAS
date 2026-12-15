@@ -1,0 +1,57 @@
+name: WebOS CI
+
+on:
+  push:
+    branches: ["**"]
+    paths: ["system/**", "apps/**", "drivers/**", "core/**", "sdk/**", "packages/**", "registry/**", "scripts/system/**", "tests/system/**", "package*.json", ".github/workflows/ci-system.yml"]
+  pull_request:
+    paths: ["system/**", "apps/**", "drivers/**", "core/**", "sdk/**", "packages/**", "registry/**", "scripts/system/**", "tests/system/**", "package*.json", ".github/workflows/ci-system.yml"]
+
+permissions:
+  contents: read
+
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.98.1
+          targets: wasm32-unknown-unknown
+          components: rustfmt, clippy
+      - working-directory: core
+        run: cargo fmt --all -- --check
+      - working-directory: core
+        run: cargo test --locked
+      - working-directory: core
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - working-directory: core
+        run: cargo build --locked --release --target wasm32-unknown-unknown
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.24.0"
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run build:system
+      - run: npm run test:system
+      - name: Validate signed catalogs against main
+        if: (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && github.ref != 'refs/heads/main')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CORE_DRIVER_PUBLIC_KEY_B64: ${{ vars.CORE_DRIVER_PUBLIC_KEY_B64 }}
+          CORE_APP_PUBLIC_KEY_B64: ${{ vars.CORE_APP_PUBLIC_KEY_B64 }}
+          CORE_APP_PREVIOUS_PUBLIC_KEY_B64: ${{ vars.CORE_APP_PREVIOUS_PUBLIC_KEY_B64 }}
+        run: |
+          base=HEAD^1
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            gh auth setup-git
+            git fetch --no-tags --depth=1 origin refs/heads/main
+            base=FETCH_HEAD
+          fi
+          node scripts/system/check-driver-catalog.mjs "$base"
+          node scripts/system/check-app-catalog.mjs "$base"

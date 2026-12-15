@@ -1,0 +1,80 @@
+name: Sign driver distribution
+
+on:
+  workflow_dispatch:
+    inputs:
+      sequence:
+        description: 'Driver catalog sequence'
+        type: string
+        required: true
+      revoked_digests:
+        description: 'JSON list of revoked driver SHA-256 digests'
+        type: string
+        default: '[]'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unas-driver-catalog
+  cancel-in-progress: false
+
+
+jobs:
+  sign:
+    if: github.ref == 'refs/heads/main'
+    environment: driver-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.24.0'
+          package-manager-cache: false
+      - name: 读取当前签名目录
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d)"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name' > "$scratch/tags"
+          if grep -Fxq drivers-stable "$scratch/tags"; then
+            gh release download drivers-stable --pattern drivers.json --dir "$scratch"
+            echo "PUBLISHED_DRIVER_CATALOG=$scratch/drivers.json" >> "$GITHUB_ENV"
+          fi
+      - run: node scripts/system/build-driver-distribution.mjs
+        env:
+          CORE_DRIVER_SIGNING_PRIVATE_KEY_B64: ${{ secrets.CORE_DRIVER_SIGNING_PRIVATE_KEY_B64 }}
+          DRIVER_CATALOG_SEQUENCE: ${{ inputs.sequence }}
+          DRIVER_CATALOG_REVOKED_DIGESTS: ${{ inputs.revoked_digests }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-driver-distribution
+          path: dist/drivers/
+          if-no-files-found: error
+      - name: 发布驱动并更新稳定目录
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d)"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name' > "$scratch/tags"
+          for file in dist/drivers/driver-*/driver.json; do
+            tag="$(basename "$(dirname "$file")")"
+            if ! grep -Fxq "$tag" "$scratch/tags"; then
+              gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "$tag" --notes '签名驱动'
+            fi
+            gh release view "$tag" --json assets --jq '.assets[].name' > "$scratch/assets"
+            if ! grep -Fxq driver.json "$scratch/assets"; then gh release upload "$tag" "$file"; fi
+            cmp "$file" <(gh release download "$tag" --pattern driver.json --output -)
+          done
+          catalog=dist/drivers/drivers.json
+          if [ -n "${PUBLISHED_DRIVER_CATALOG:-}" ]; then
+            cmp "$PUBLISHED_DRIVER_CATALOG" <(gh release download drivers-stable --pattern drivers.json --output -)
+            gh release upload drivers-stable "$catalog" --clobber
+          else
+            gh release create drivers-stable --target "$GITHUB_SHA" --prerelease --title '驱动稳定目录' --notes '签名驱动目录' "$catalog"
+          fi
+          cmp "$catalog" <(gh release download drivers-stable --pattern drivers.json --output -)

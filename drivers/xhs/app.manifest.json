@@ -1,0 +1,22 @@
+{
+  "version": "0.0.1",
+  "title": "小红书",
+  "description": "独立安装和更新的小红书页面适配。",
+  "minimumHostVersion": "0.0.1",
+  "runtime": "site-adapter",
+  "origins": ["https://www.xiaohongshu.com/*", "https://*.xiaohongshu.com/*", "https://*.xhscdn.com/*"],
+  "hostApiVersion": 5,
+  "capabilities": [],
+  "id": "xhs-adapter",
+  "schemaVersion": 1,
+  "kernelApi": 1,
+  "osApi": 1,
+  "category": "生活",
+  "provides": [
+    "images.search.v1"
+  ],
+  "service": "service.ts",
+  "validator": "validate.ts",
+  "icon": "icon.png",
+  "entry": "site-adapter.json"
+}

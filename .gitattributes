@@ -1,0 +1,6 @@
+# 发布脚本对原始字节签名，所有平台检出相同的入口和配置。
+apps/**/*.json text eol=lf
+apps/**/*.js text eol=lf
+drivers/**/*.json text eol=lf
+sdk/*.js text eol=lf
+registry/*.json text eol=lf

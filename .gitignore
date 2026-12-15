@@ -1,0 +1,16 @@
+/dist/
+/node_modules/
+/.product/
+/dist-tmp-*/
+/core/target/
+.env
+.env.*
+*.pem
+*.key
+*.spki
+*.der
+
+# 操作系统生成的文件
+.DS_Store
+Thumbs.db
+Desktop.ini

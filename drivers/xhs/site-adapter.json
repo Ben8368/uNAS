@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "site": "xhs",
+  "origin": "https://www.xiaohongshu.com",
+  "operations": {
+    "readSearchCovers": {
+      "card": "section.note-item, div.note-item",
+      "cover": "a.cover img, img.cover, a[href*='/explore/'] img, a[href*='/search_result/'] img"
+    }
+  }
+}

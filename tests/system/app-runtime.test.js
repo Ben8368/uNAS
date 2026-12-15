@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createSandboxRuns } from '../../system/app-center/sandboxRuns.ts';
+
+test('不同应用并行运行，停止、结果和升级仅影响目标实例', async () => {
+  const runs = createSandboxRuns(() => {});
+  const a = { id: 'first', manifestSha256: 'a' };
+  const b = { id: 'second', manifestSha256: 'b' };
+  let finish;
+  const pending = runs.launch(a, () => new Promise(resolve => { finish = resolve; }));
+  let duplicates = 0;
+  await runs.launch(a, async () => { duplicates++; });
+  assert.equal(duplicates, 0);
+  await runs.launch(b, async () => ({ title: '第二个应用' }));
+  assert.equal(runs.get(a.id).pending, true);
+  assert.equal(runs.get(b.id).output.title, '第二个应用');
+  runs.stop(a.id);
+  finish({ title: '晚到的输出' });
+  await pending;
+  assert.match(runs.get(a.id).error, /已停止/);
+  assert.equal(runs.get(a.id).output, undefined);
+  assert.equal(runs.get(b.id).output.title, '第二个应用');
+  const stale = runs.launch(a, () => new Promise(resolve => { finish = resolve; }));
+  const updated = { ...a, manifestSha256: 'new' };
+  runs.reconcile({ apps: [updated, b].map(entry => ({ entry, enabled: true })), revoked: ['b'] });
+  assert.equal(runs.list().length, 0);
+  await runs.launch(updated, async () => ({ title: '新版本' }));
+  finish({ title: '旧版本' });
+  await stale;
+  assert.equal(runs.get(a.id).output.title, '新版本');
+  runs.clear();
+  assert.equal(runs.list().length, 0);
+});

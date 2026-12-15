@@ -1,0 +1,103 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "paths": {
+      "@os/*": [
+        "./*"
+      ],
+      "@webos/*": [
+        "./packages/*"
+      ],
+      "@product/workflow-ui": [
+        "./.product/generated/workflow-ui",
+        "./kernel/workflow-ui.d.ts"
+      ],
+      "@product/*": [
+        "./.product/generated/*"
+      ],
+      "@kernel/browser": [
+        "./kernel/hal/browser"
+      ],
+      "@kernel/downloads": [
+        "./kernel/hal/downloads"
+      ],
+      "@kernel/packages": [
+        "./kernel/loader/manager"
+      ],
+      "@kernel/protocol": [
+        "./kernel/loader/protocol"
+      ],
+      "@kernel/sandbox": [
+        "./kernel/runtime/sandbox"
+      ],
+      "@kernel/capabilities": [
+        "./kernel/security/capabilities"
+      ],
+      "@kernel/versions": [
+        "./kernel/security/core-config"
+      ],
+      "@kernel/wasm": [
+        "./kernel/loader/core-client"
+      ],
+      "@kernel/ipc": [
+        "./kernel/ipc/workspace-ipc"
+      ],
+      "@kernel/tasks": [
+        "./kernel/runtime/task-runtime"
+      ],
+      "@kernel/instances": [
+        "./kernel/runtime/instances"
+      ],
+      "@kernel/persistence": [
+        "./kernel/storage/task-storage"
+      ],
+      "@kernel/errors": [
+        "./kernel/ipc/errors"
+      ],
+      "@kernel/signatures": [
+        "./kernel/security/signed-distribution"
+      ],
+      "@kernel/releases": [
+        "./kernel/security/release-source"
+      ],
+      "@kernel/build": [
+        "./kernel/security/build-metadata"
+      ],
+      "@kernel/time": [
+        "./kernel/security/release-time.mjs"
+      ],
+      "@kernel/access": [
+        "./kernel/security/permissions"
+      ],
+      "@kernel/power": [
+        "./kernel/runtime/power"
+      ]
+    },
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": [
+      "chrome"
+    ],
+    "allowJs": false,
+    "strict": false,
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": [
+    "kernel/**/*.ts",
+    "system/**/*.ts",
+    "system/**/*.tsx",
+    "apps/**/*.ts",
+    "apps/**/*.tsx",
+    "drivers/**/*.ts",
+    "packages/**/*.ts",
+    "packages/**/*.tsx",
+    ".product/generated/**/*.ts"
+  ]
+}
