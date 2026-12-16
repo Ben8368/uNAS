@@ -4,7 +4,7 @@ WebKernel 是 [uNAS](../README.md) 的 Chrome MV3 引导内核。扩展提供安
 
 ## 安装和升级
 
-1. 从 uNAS 的 Pages 下载 `WebKernel-v<版本>.zip` 和同名 `.zip.sig`。使用可信渠道取得的发布公钥运行 `openssl dgst -sha256 -verify build-public.pem -signature WebKernel-v<版本>.zip.sig WebKernel-v<版本>.zip`。
+1. 从 uNAS 的 Pages 下载 `WebKernel-v<版本>.zip` 和同名 `.zip.sig`。使用可信渠道取得的发布公钥运行 `openssl dgst -sha256 -verify build-public.pem -signature WebKernel-v<版本>.zip.sig WebKernel-v<版本>.zip`。首版公钥可从正式 GitHub Release 下载。 [下载 `build-public.pem`](https://github.com/Ben8368/uNAS/releases/download/v0.0.1/build-public.pem)
 2. 解压至固定目录，在 `chrome://extensions` 开启开发者模式，加载含 `manifest.json` 的目录。更新时使用同一安装目录、浏览器配置文件和扩展公钥，覆盖文件后重新加载。
 3. 点击扩展图标。首次启动下载并验证 PAT，自动进入桌面。后续优先启动本地系统，在后台检查稳定通道。补丁或完整镜像通过校验后写入备用槽，新槽启动失败时回到可用旧槽。应用和驱动可在应用中心按需安装。
 4. 启动失败时可重试或选择本地签名 PAT。直接打开 `chrome-extension://<扩展 ID>/workspace.html#recovery` 可进入恢复模式。安装器不会擦除队列、已安装应用或授权。缓存和手动安装都受有效期、兼容性和已知撤销约束。

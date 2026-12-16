@@ -5,7 +5,11 @@
   "minimumExtensionVersion": "0.0.1",
   "minimumCoreVersion": "0.0.1",
   "latestCoreVersion": "0.0.1",
-  "releaseWindows": {},
-  "releaseBuildIds": {},
+  "releaseWindows": {
+    "0.0.1": "2026-12-16T03:28:08.000Z"
+  },
+  "releaseBuildIds": {
+    "0.0.1": "github-release-484218921"
+  },
   "revokedBuildIds": []
 }
