@@ -2,7 +2,7 @@ import { createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { reportRelease, sha256 as digest } from './release-audit.mjs';
+import { assertReleasePublicKey, reportRelease, sha256 as digest } from './release-audit.mjs';
 
 import { discoverApps } from './manifests.mjs';
 import { supportedHosts, validRequirements, validView } from './app-compatibility.mjs';
@@ -189,6 +189,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const encodedKey = process.env.CORE_APP_SIGNING_PRIVATE_KEY_B64;
   if (!encodedKey) throw new Error('CORE_APP_SIGNING_PRIVATE_KEY_B64 is required.');
   const key = createPrivateKey(Buffer.from(encodedKey, 'base64'));
+  const publicKey = createPublicKey(key);
+  if (process.argv.includes('--release')) assertReleasePublicKey(publicKey, 'CORE_APP_PUBLIC_KEY_B64');
   const encodedPrevious = process.env.CORE_APP_PREVIOUS_PUBLIC_KEY_B64;
   const previous = encodedPrevious ? readAppPublicKey('CORE_APP_PREVIOUS_PUBLIC_KEY_B64', encodedPrevious) : undefined;
   const baseline = process.env.PUBLISHED_APP_CATALOG;
@@ -202,7 +204,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     revokedManifestDigests: JSON.parse(process.env.APP_CATALOG_REVOKED_DIGESTS || '[]'), output: 'dist/apps',
   }, published, previous);
   await reportRelease({
-    kind: '签名应用目录', key: createPublicKey(key), sequence,
+    kind: '签名应用目录', key: publicKey, sequence,
     catalogSha256: digest(await readFile('dist/apps/catalog.json')),
     packages: bundles.map(({ tag, entry }) => ({ tag, manifestSha256: entry.manifestSha256 })),
   });

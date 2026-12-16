@@ -47,9 +47,10 @@ jobs:
             gh release download apps-stable --pattern catalog.json --dir "$scratch"
             echo "PUBLISHED_APP_CATALOG=$scratch/catalog.json" >> "$GITHUB_ENV"
           fi
-      - run: node scripts/system/build-app-distribution.mjs
+      - run: node scripts/system/build-app-distribution.mjs --release
         env:
           CORE_APP_SIGNING_PRIVATE_KEY_B64: ${{ secrets.CORE_APP_SIGNING_PRIVATE_KEY_B64 }}
+          CORE_APP_PUBLIC_KEY_B64: ${{ vars.CORE_APP_PUBLIC_KEY_B64 }}
           CORE_APP_PREVIOUS_PUBLIC_KEY_B64: ${{ vars.CORE_APP_PREVIOUS_PUBLIC_KEY_B64 }}
           APP_CATALOG_SEQUENCE: ${{ inputs.sequence }}
           APP_CATALOG_REVOKED_DIGESTS: ${{ inputs.revoked_digests }}

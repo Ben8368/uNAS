@@ -2,7 +2,7 @@ import { createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { reportRelease, sha256 } from './release-audit.mjs';
+import { assertReleasePublicKey, reportRelease, sha256 } from './release-audit.mjs';
 
 const keyId = 'core-driver-v1';
 const id = 'xhs-search';
@@ -103,6 +103,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const encodedKey = process.env.CORE_DRIVER_SIGNING_PRIVATE_KEY_B64;
   if (!encodedKey) throw new Error('CORE_DRIVER_SIGNING_PRIVATE_KEY_B64 is required.');
   const key = createPrivateKey(Buffer.from(encodedKey, 'base64'));
+  const publicKey = createPublicKey(key);
+  if (process.argv.includes('--release')) assertReleasePublicKey(publicKey, 'CORE_DRIVER_PUBLIC_KEY_B64');
   const baseline = process.env.PUBLISHED_DRIVER_CATALOG;
   const published = await readFile(baseline ?? new URL('../../registry/drivers.json', import.meta.url)).catch(error => {
     if (baseline || error.code !== 'ENOENT') throw error;
@@ -113,7 +115,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     revokedDigests: JSON.parse(process.env.DRIVER_CATALOG_REVOKED_DIGESTS || '[]'), output: 'dist/drivers',
   }, published);
   await reportRelease({
-    kind: '签名驱动目录', key: createPublicKey(key), sequence, tag, driverSha256: driver.sha256,
+    kind: '签名驱动目录', key: publicKey, sequence, tag, driverSha256: driver.sha256,
     catalogSha256: sha256(await readFile('dist/drivers/drivers.json')),
   });
 }
