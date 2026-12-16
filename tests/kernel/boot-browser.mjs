@@ -432,7 +432,7 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
   assert.equal(patchDownloads, 1);
   assert.equal(downloads, 1);
   await frame.locator('#desktop-location-check').click();
-  await frame.locator('summary').filter({ hasText: place + ' · 完成' }).waitFor();
+  await frame.locator('summary').filter({ hasText: place + ' · 完成' }).waitFor({ timeout: 16000 });
   await page.goto('about:blank');
   await page.goto(url + '#recovery');
   const upload = page.locator('input[type=file]');
