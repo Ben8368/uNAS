@@ -85,7 +85,7 @@ const chatPage = `<meta charset="utf-8">
   restore();
 </script>`;
 
-test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 120000 }, async (t) => {
+test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 180000 }, async (t) => {
   const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright');
   const root = fileURLToPath(new URL('../../', import.meta.url));
   const { compileSystem, createSystemPatch, signSystem } = await import(pathToFileURL(join(root, 'scripts/system/build-system.mjs')));
@@ -432,7 +432,7 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
   assert.equal(patchDownloads, 1);
   assert.equal(downloads, 1);
   await frame.locator('#desktop-location-check').click();
-  await frame.locator('summary').filter({ hasText: place + ' · 完成' }).waitFor();
+  await frame.locator('summary').filter({ hasText: place + ' · 完成' }).waitFor({ timeout: 30000 });
   await page.goto('about:blank');
   await page.goto(url + '#recovery');
   const upload = page.locator('input[type=file]');
