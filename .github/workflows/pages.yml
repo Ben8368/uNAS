@@ -9,7 +9,6 @@ on:
       - 'registry/**'
       - 'scripts/system/*release*.mjs'
       - 'scripts/build-pages.mjs'
-      - '.github/workflows/pages.yml'
   workflow_run:
     workflows: [Publish WebKernel, Publish Core Wasm, 发布签名系统镜像, Sign app distribution, Sign driver distribution]
     types: [completed]
@@ -57,4 +56,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
