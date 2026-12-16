@@ -1,4 +1,7 @@
 import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, rmdirSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 export const distributionRepository = process.env.GITHUB_REPOSITORY || 'Ben8368/uNAS';
 
@@ -6,6 +9,20 @@ export function listReleases(repository) {
   const pages = execFileSync('gh', ['api', '--paginate', '--slurp',
     `repos/${repository}/releases?per_page=100`], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
   return JSON.parse(pages).flat();
+}
+
+export function downloadReleaseAsset(repository, tag, name) {
+  const directory = mkdtempSync(join(tmpdir(), 'unas-release-asset-'));
+  const destination = join(directory, 'asset');
+  try {
+    execFileSync('gh', ['release', 'download', tag, '--repo', repository,
+      '--pattern', name, '--output', destination], { timeout: 60_000 });
+    if (statSync(destination).size > 32 * 1024 * 1024) throw new Error(`${name} 超出发行文件大小限制。`);
+    return readFileSync(destination);
+  } finally {
+    rmSync(destination, { force: true });
+    rmdirSync(directory);
+  }
 }
 
 export function stableReleaseByTag(releases, tag) {
