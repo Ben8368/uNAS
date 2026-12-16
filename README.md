@@ -47,7 +47,7 @@ npm run build:kernel
 
 ## 发行
 
-源码和正式签名资产由同一个 GitHub 仓库管理。公开下载使用 GitHub Pages。Pages 工作流从私有 Releases 读取白名单内的资产，校验摘要与发行索引后部署静态目录。仓库需要支持从私有仓库部署公开 Pages 的 GitHub 套餐，并将发布源设为 GitHub Actions。参阅 [GitHub Pages 自定义工作流](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)。
+源码和正式签名资产由同一个 GitHub 仓库管理。公开下载使用 GitHub Pages。Pages 工作流从 GitHub Releases 读取白名单内的资产，校验摘要与发行索引后部署静态目录。将 Pages 发布源设为 GitHub Actions。私有仓库需要支持部署公开 Pages 的 GitHub 套餐。参阅 [GitHub Pages 自定义工作流](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)。
 
 | 发行入口 | 产物 | 版本来源 |
 | --- | --- | --- |
@@ -63,8 +63,22 @@ npm run build:kernel
 
 ### 首次发行
 
-1. 在目标仓库建立 `main` 源码基线，配置各组件的发布环境、签名公钥和私钥，以及 GitHub Pages 的 GitHub Actions 发布源。对外提供下载前，准备与各发行产物对应的源码获取方式。密钥配置见 [WebKernel](docs/webkernel.md#发布)、[系统镜像](docs/architecture.md#发布步骤)、[Core](docs/webos.md#发布-core)、[应用](docs/app-distribution.md)和[驱动](docs/driver-distribution.md)。
-2. 发布并验证 WebOS 的 `os-v0.0.1` 和 `os-stable`，发布 Core 的 `core-v0.0.1`，再签发应用目录和独立驱动目录。Pages 组装依赖稳定系统通道及对应 PAT、运行配置指定的 Core 资产和有效的应用目录。
-3. 发布并验证 WebKernel 的 `v0.0.1`。使用发行工作流回读复核后的摘要登记该版本的发布时间和构建 ID，等待 Pages 部署完成。检查下载页与 `runtime-config.json` 已更新，再从签名 ZIP 按[安装步骤](docs/webkernel.md#安装和升级)验证首次启动。
+确认发布提交已进入 `main`，并通过内核、系统、契约及浏览器引导检查。准备正式产物对应的源码获取方式，并从持有的 WebKernel ZIP 签名密钥导出公钥 `build-public.pem`，通过用户可独立信任的渠道提供下载或校验指纹。各签名用途使用独立密钥。表中的 Secret 使用 PEM Base64，Actions Variable 使用 RSA SPKI DER Base64。
+
+| 发行环境 | Environment Secret | 仓库级 Actions Variable |
+| --- | --- | --- |
+| `system-release` | `SYSTEM_SIGNING_PRIVATE_KEY_B64` | `SYSTEM_PUBLIC_KEY_B64` |
+| `core-release` | `CORE_RUNTIME_SIGNING_PRIVATE_KEY_B64` | `CORE_RUNTIME_PUBLIC_KEY_B64` |
+| `app-release` | `CORE_APP_SIGNING_PRIVATE_KEY_B64` | `CORE_APP_PUBLIC_KEY_B64` |
+| `driver-release` | `CORE_DRIVER_SIGNING_PRIVATE_KEY_B64` | `CORE_DRIVER_PUBLIC_KEY_B64` |
+| `kernel-release` | `BUILD_SIGNING_PRIVATE_KEY_B64` | `CHROME_EXTENSION_PUBLIC_KEY_B64` 固定扩展 ID，使用独立于 ZIP 签名的密钥 |
+
+以下步骤以 `0.0.1` 的首次发行为例。各组件的稳定标签应指向经过验证的 `main` 提交。
+
+1. **WebOS。** 发布稳定 Release `os-v0.0.1`，等待系统工作流上传并回读 `WebOS-v0.0.1.pat`，确认 `os-stable` 已包含签名 `channel.json`。首版没有生成补丁所需的旧镜像。
+2. **Core。** 发布稳定 Release `core-v0.0.1`，通过 `core-release` 环境审批，确认工作流回读复核了 `core.wasm`、`runtime-manifest.json` 和 `runtime-manifest.sig`。`latestCoreVersion` 已为 `0.0.1` 时无需改动。后续版本在 Core 发布复核通过后更新该字段。
+3. **应用和独立驱动。** 在 `main` 运行 **Sign app distribution** 和 **Sign driver distribution**，首次分别使用 `sequence=1` 和 `revoked_digests=[]`。确认应用 Release 包含签名清单、入口和 WPK，`apps-stable` 包含 `catalog.json`。确认 `driver-xhs-search-v0.0.1` 包含 `driver.json`，`drivers-stable` 包含 `drivers.json`。
+4. **WebKernel。** 等待前三项的签名复核通过后发布稳定 Release `v0.0.1`，确认上传并回读 `WebKernel-v0.0.1.zip` 和 `WebKernel-v0.0.1.zip.sig`。用工作流摘要中的首次 `releasedAt` 和 `buildId` 分别填写 `registry/runtime-config.json` 的 `releaseWindows["0.0.1"]` 和 `releaseBuildIds["0.0.1"]`，提交到 `main`。30 天的运行授权从 Release 首次发布时开始计时。
+5. **上线验收。** 确认 **Deploy uNAS downloads** 和 **Verify published releases** 均通过。Pages 会在各发行结束后尝试组装，须等 WebOS 稳定通道、对应 PAT、配置指定的 Core 资产和有效应用目录齐备。检查 Pages 上的下载链接和 `registry/runtime-config.json`，用独立取得的 ZIP 验签公钥复核下载，从全新的浏览器配置按[安装步骤](docs/webkernel.md#安装和升级)验证首次启动。安装并启用小红书与豆包适配应用后，再验证 AutoOAI 所用的 Core 就绪检查。
 
 签名环境、公钥及发布检查见 [WebKernel](docs/webkernel.md)、[WebOS](docs/webos.md)和[系统协议](docs/architecture.md)。预计公开下载地址为 `https://ben8368.github.io/uNAS/`。桌面在扩展沙箱运行，正式镜像交付编译后的客户端资源。客户端运行产物可以被分析。源码采用 [AGPL-3.0-only](LICENSE)，对外发行前需落实对应源码的提供方式。
