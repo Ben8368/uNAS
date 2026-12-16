@@ -13,6 +13,7 @@ on:
   workflow_run:
     workflows: [Publish WebKernel, Publish Core Wasm, 发布签名系统镜像, Sign app distribution, Sign driver distribution]
     types: [completed]
+    # zizmor: ignore[dangerous-triggers] -- This deploy only builds from main, requires a successful run from this repository, and checks out main with read-only contents permissions before granting Pages permissions to the deploy job.
 
 permissions:
   contents: read
