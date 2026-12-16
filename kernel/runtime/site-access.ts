@@ -16,7 +16,11 @@ export async function siteAccess(image: Image, provides?: string) {
     };
     const origins = modules
       .filter((m) => m.service && enabled(m.id))
-      .flatMap((m) => m.dependencies)
+      .flatMap((m) => [
+        ...(m.dependencies ?? []),
+        ...modules.filter(driver => driver.provides?.some(name =>
+          (!provides || provides === name) && m.optionalRequires?.includes(name))).map(driver => driver.id),
+      ])
       .filter(enabled)
       .map((id) => modules.find((m) => m.id === id))
       .filter((m) => !provides || m?.provides?.includes(provides))

@@ -5,10 +5,13 @@ import type { Artifact, Entry } from '@kernel/protocol';
 import type { ErrorCode } from '@kernel/errors';
 import type { SiteAdapterError } from '@webos/driver-sdk/page';
 
-import type { Chat, Cover } from '@webos/driver-sdk/contracts';
-import { selectors, defaults, type Settings } from './drivers';
+import type { Chat, Cover, SearchSelectors, VisionSelectors } from '@webos/driver-sdk/contracts';
+export type Selection = { source: string; filter?: string; extra: string };
+
+const selectorKeys = ['card', 'cover', 'editor', 'send', 'composer', 'attachments', 'reply'] as const;
+export type Settings = Partial<SearchSelectors & VisionSelectors> & { delay: number; timeout: number };
+export const defaults: Settings = { delay: 8, timeout: 240 };
 export type { Chat, Cover } from '@webos/driver-sdk/contracts';
-export * from './drivers';
 export type Result = { index: number; result: string; confidence: string; reason: string };
 // 任务仅保存已绑定的会话标识。
 export type AppIdentity = Pick<Entry, 'id' | 'version' | 'manifestSha256'>;
@@ -28,10 +31,11 @@ export type Job = {
   chat?: Chat;
   core?: CoreIdentity;
   application?: AppIdentity;
+  selection?: Selection;
   siteApplications?: AppIdentity[];
   replyUntil?: number;
 };
-export type Run = { id: string; recoveryId?: string };
+export type Run = { id: string; recoveryId?: string; selection?: Selection };
 export type TaskEvent = {
   at: number;
   jobId: string;
@@ -51,15 +55,15 @@ export function recordTaskEvent(queue: Queue, job: Job) {
 export type Command =
   | { type: 'read' | 'pause' | 'retry' }
   | { type: 'add'; places: string[] }
-  | { type: 'start'; consent: boolean }
+  | { type: 'start'; consent: boolean; selection: Selection }
   | { type: 'recover' | 'reset-upload'; id: string }
   | { type: 'settings'; settings: Settings };
 
 export function normalizeSettings(input: Partial<Settings> = {}): Settings {
   const output = { ...defaults };
-  for (const key of Object.keys(selectors) as (keyof typeof selectors)[]) {
+  for (const key of selectorKeys) {
     const value = input[key];
-    if (typeof value === 'string' && value.length <= 1000 && (value.trim() || !defaults[key])) output[key] = value.trim();
+    if (typeof value === 'string' && value.length <= 1000 && (value.trim() || key === 'composer')) output[key] = value.trim();
   }
   for (const [key, min, max] of [['delay', 8, 300], ['timeout', 60, 600]] as const) {
     if (Number.isInteger(input[key]) && input[key] >= min && input[key] <= max) output[key] = input[key];

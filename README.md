@@ -7,7 +7,7 @@ uNAS/
 ├── kernel/       WebKernel · 引导、HAL、IPC、运行时、加载、验签、存储和恢复
 ├── system/       WebOS · shell、app-center、services、settings、resources
 ├── drivers/      xhs、doubao
-├── apps/         auto-oai、file-manager、downloads 及沙箱应用
+├── apps/         工作流、桌面及沙箱应用
 ├── core/         Rust Cargo 工程和 Wasm 源码
 ├── sdk/          系统调用及应用 ABI
 ├── packages/     共享 SDK、解析工具与界面组件
@@ -79,6 +79,6 @@ npm run build:kernel
 2. **Core。** 发布稳定 Release `core-v0.0.1`，通过 `core-release` 环境审批，确认工作流回读复核了 `core.wasm`、`runtime-manifest.json` 和 `runtime-manifest.sig`。`latestCoreVersion` 已为 `0.0.1` 时无需改动。后续版本在 Core 发布复核通过后更新该字段。
 3. **应用和独立驱动。** 在 `main` 运行 **Sign app distribution** 和 **Sign driver distribution**，首次分别使用 `sequence=1` 和 `revoked_digests=[]`。确认应用 Release 包含签名清单、入口和 WPK，`apps-stable` 包含 `catalog.json`。确认 `driver-xhs-search-v0.0.1` 包含 `driver.json`，`drivers-stable` 包含 `drivers.json`。
 4. **WebKernel。** 等待前三项的签名复核通过后发布稳定 Release `v0.0.1`，确认上传并回读 `WebKernel-v0.0.1.zip` 和 `WebKernel-v0.0.1.zip.sig`。用工作流摘要中的首次 `releasedAt` 和 `buildId` 分别填写 `registry/runtime-config.json` 的 `releaseWindows["0.0.1"]` 和 `releaseBuildIds["0.0.1"]`，提交到 `main`。30 天的运行授权从 Release 首次发布时开始计时。
-5. **上线验收。** 确认 **Deploy uNAS downloads** 和 **Verify published releases** 均通过。Pages 会在各发行结束后尝试组装，须等 WebOS 稳定通道、对应 PAT、配置指定的 Core 资产和有效应用目录齐备。检查 Pages 上的下载链接和站点根目录的 `runtime-config.json`，用独立取得的 ZIP 验签公钥复核下载，从全新的浏览器配置按[安装步骤](docs/webkernel.md#安装和升级)验证首次启动。安装并启用小红书与豆包适配应用后，再验证 AutoOAI 所用的 Core 就绪检查。
+5. **上线验收。** 确认 **Deploy uNAS downloads** 和 **Verify published releases** 均通过。Pages 会在各发行结束后尝试组装，须等 WebOS 稳定通道、对应 PAT、配置指定的 Core 资产和有效应用目录齐备。检查 Pages 上的下载链接和站点根目录的 `runtime-config.json`，用独立取得的 ZIP 验签公钥复核下载，从全新的浏览器配置按[安装步骤](docs/webkernel.md#安装和升级)验证首次启动。安装并启用测试工作流所需的驱动后，再验证 Core 就绪检查。
 
 签名环境、公钥及发布检查见 [WebKernel](docs/webkernel.md)、[WebOS](docs/webos.md)和[系统协议](docs/architecture.md)。预计公开下载地址为 `https://ben8368.github.io/uNAS/`。桌面在扩展沙箱运行，正式镜像交付编译后的客户端资源。客户端运行产物可以被分析。源码采用 [AGPL-3.0-only](LICENSE)，对外发行前需落实对应源码的提供方式。

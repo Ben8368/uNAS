@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { historyRecords } from '../../apps/auto-oai/src/history.ts';
 import test from 'node:test';
 import { createLocationController } from '../../apps/auto-oai/src/controller.ts';
-import { reconnectChat } from '../../apps/auto-oai/src/sites.ts';
-import { chatSettings } from '../../drivers/doubao/service.ts';
+import { chatSettings, reconnectChat } from '../../drivers/doubao/service.ts';
 import { defaults, emptyJob, migrateLegacy } from '../../apps/auto-oai/src/state.ts';
 import { readLocationDefinition } from '../../apps/auto-oai/src/definition.ts';
 import { exportCSV } from '../../apps/auto-oai/src/workflow-data.ts';
 import { SiteAdapterError } from '../../packages/driver-sdk/page.ts';
 
+const selection = { source: 'xhs-adapter', filter: 'doubao-adapter', extra: '' };
 const origin = 'https://www.doubao.com';
 test('只读历史只导出完成的结果，不传播队列、授权或会话信息', () => {
   const job = { id: 'task1', place: '杭州', token: 'private', aiUrl: 'private', application: { version: '1.1.0' },
@@ -176,7 +176,7 @@ test('选择器失效时暂停队列并保存适配版本和事件', async () =>
   });
   const controller = createLocationController(store, async () => {}, services);
   await controller.command({ type: 'add', places: ['测试地点', '后续地点'] });
-  await controller.command({ type: 'start', consent: true });
+  await controller.command({ type: 'start', consent: true, selection });
   await controller.kick();
   const { jobs, active, events } = await store.load();
   assert.equal(active, null);
@@ -184,6 +184,34 @@ test('选择器失效时暂停队列并保存适配版本和事件', async () =>
   assert.equal(jobs[0].adapterIssue, 'doubao-adapter');
   assert.equal(jobs[0].siteApplications.find(app => app.id === 'doubao-adapter').version, '1.0.0');
   assert.equal(events.at(-1).adapterIssue, 'doubao-adapter');
+});
+
+test('只选择物料来源时保留 Core 授权，不调用 AI', async () => {
+  const store = stored(migrateLegacy());
+  const found = [];
+  const services = fixture({
+    findCovers: async (query, _settings, _signal, adapter) => {
+      found.push([query, adapter.id]);
+      return Array.from({ length: 5 }, () => ({}));
+    },
+    getCorePrompt: async () => assert.fail('未启用 AI 筛选时不生成提示词'),
+    requireSitePermissions: async origins => assert.ok(origins.every(url => !url.includes('doubao'))),
+    openChat: async () => assert.fail('未启用 AI 筛选时不打开聊天页面'),
+    prepareChat: async () => assert.fail('未启用 AI 筛选时不上传图片'),
+    sendChat: async () => assert.fail('未启用 AI 筛选时不发送内容'),
+  });
+  const controller = createLocationController(store, async () => {}, services);
+  await controller.command({ type: 'add', places: ['杭州西湖'] });
+  await controller.command({ type: 'start', consent: false, selection: { source: 'xhs-adapter', extra: '夜景' } });
+  await controller.kick();
+  const [job] = (await store.load()).jobs;
+  assert.deepEqual(found, [['杭州西湖 夜景', 'xhs-adapter']]);
+  assert.equal(job.status, 'done');
+  assert.equal(job.sources.length, 5);
+  assert.deepEqual(job.results, []);
+  assert.deepEqual(job.core, core);
+  assert.deepEqual(job.siteApplications.map(app => app.id), ['xhs-adapter']);
+  assert.deepEqual(job.selection, { source: 'xhs-adapter', extra: '夜景' });
 });
 
 test('a single background run finishes without a workspace and persists intent before either site effect', async () => {
@@ -203,7 +231,7 @@ test('a single background run finishes without a workspace and persists intent b
   });
   const controller = createLocationController(store, async () => {}, services);
   await controller.command({ type: 'add', places: ['测试地点', '测试地点'] });
-  const starts = await Promise.allSettled([1, 2].map(() => controller.command({ type: 'start', consent: true })));
+  const starts = await Promise.allSettled([1, 2].map(() => controller.command({ type: 'start', consent: true, selection })));
   assert.equal(starts.filter(result => result.status === 'fulfilled').length, 1);
   // The requesting window has no ongoing connection to the executor.
   await controller.kick();
@@ -274,7 +302,7 @@ test('a failed send checkpoint blocks the click and a lost click response blocks
     let clicks = 0;
     const services = fixture({ sendChat: async () => { clicks++; throw new Error('发送后响应丢失'); } });
     const controller = createLocationController(store, async () => {}, services);
-    await controller.command({ type: 'start', consent: true });
+    await controller.command({ type: 'start', consent: true, selection });
     await controller.kick();
     await controller.command({ type: 'retry' });
     assert.equal((await store.load()).jobs[0].status, cannotPersist ? 'review' : 'uncertain');
@@ -302,7 +330,7 @@ test('pausing during upload leaves a review checkpoint and cannot reach send', a
     sendChat: async () => { sends++; },
   });
   const controller = createLocationController(store, async () => {}, services);
-  await controller.command({ type: 'start', consent: true });
+  await controller.command({ type: 'start', consent: true, selection });
   await uploading;
   await assert.rejects(controller.command({ type: 'pause' }), { code: 'STORAGE_WRITE_FAILED', message: /暂停写入失败/ });
   assert.equal(uploadSignal.aborted, false);
@@ -365,14 +393,14 @@ test('有签名驱动依赖的任务缺失原包时禁止回退到旧适配器�
   }
 });
 
-test('无签名驱动依赖的旧工作流无法启动新任务，待办队列保持原状', async () => {
+test('未选择来源时无法启动新任务，待办队列保持原状', async () => {
   const job = emptyJob('one', '待核验');
   const store = stored({ ...migrateLegacy(), jobs: [job] });
   const controller = createLocationController(store, async () => {}, fixture({
     getLocationWorkflow: async () => ({ artifact, definition, dependencies: [] }),
     getSiteAdapter: async () => assert.fail('不能打开驱动'),
   }));
-  await assert.rejects(controller.command({ type: 'start', consent: true }), /更新工作流/);
+  await assert.rejects(controller.command({ type: 'start', consent: true }), /物料来源/);
   assert.deepEqual((await store.load()).jobs, [job]);
   assert.equal((await store.load()).active, null);
 });
@@ -391,7 +419,7 @@ test('直发已确认会话但流中断，保留地址并仅按原任务恢复',
   });
   const controller = createLocationController(store, async () => {}, service);
   await controller.command({ type: 'add', places: ['测试地点'] });
-  await controller.command({ type: 'start', consent: true });
+  await controller.command({ type: 'start', consent: true, selection });
   await controller.kick();
   const [job] = (await store.load()).jobs;
   assert.equal(job.aiUrl, address);

@@ -1,6 +1,6 @@
 # WebOS
 
-WebOS 是 [uNAS](../README.md) 的用户态系统，维护桌面、应用中心、应用、网站驱动和 AutoOAI Wasm Core。同仓 WebKernel 提供 Chrome MV3 引导、授权与调度，两者通过 Kernel API 1 协作。
+WebOS 是 [uNAS](../README.md) 的用户态系统，维护桌面、应用中心、应用、网站驱动和签名 Wasm Core。同仓 WebKernel 提供 Chrome MV3 引导、授权与调度，两者通过 Kernel API 1 协作。
 
 uNAS 的 Pages 分发 WebKernel ZIP、签名 PAT、Core、应用和驱动。点击扩展图标自动安装系统，失败时可在恢复页选择本地 PAT。
 
@@ -22,19 +22,13 @@ uNAS 的 Pages 分发 WebKernel ZIP、签名 PAT、Core、应用和驱动。点�
 - `scripts/system/publish-runtime.mjs`：复核签名包，上传 Release 资产并下载校验。
 - `.github/workflows/` 维护原生测试、Wasm、同仓契约测试和资产发布。
 
-## 内置应用
-
-| 应用 | 安装 ID | 源码 |
-| --- | --- | --- |
-| AutoOAI | `location-check` | `apps/auto-oai/` |
-| 文件管理 | `workspace-settings` | `apps/file-manager/` |
-| 下载 | `fetcher` | `apps/downloads/` |
+## 安装应用
 
 新安装先显示应用中心。桌面应用安装并启用后显示在桌面。
 
 ## Wasm Core 的职责与 ABI
 
-AutoOAI 用 Core 生成地点核验提示词，并严格解析五张图片的模型回复。网站交互和队列由应用与驱动处理。WebKernel 在每次调用前核对发布凭证和运行配置，验证清单签名，并在加载时检查 Wasm 摘要。这样可以单独更新解析规则、按版本授权或暂停核验。下载到客户端的算法是可见的。
+工作流可调用 Core 生成提示词并严格解析模型回复。网站交互和队列由应用与驱动处理。WebKernel 在每次调用前核对发布凭证和运行配置，验证清单签名，并在加载时检查 Wasm 摘要。这样可以单独更新解析规则、按版本授权或暂停核验。下载到客户端的算法是可见的。
 
 每次调用接收一个 JSON 请求，`op` 取值为 `version`、`prompt` 或 `parse`，无效输入返回 `null`。模块没有任何 import，不访问 Chrome API、Cookie、DOM 或网络。
 
