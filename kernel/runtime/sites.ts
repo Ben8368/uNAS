@@ -1,13 +1,16 @@
 import { assertCoreReady } from '../loader/core-client';
 import { imageBytes, siteAccess } from './site-access';
-import { openSearchPage, readSearchResponse, executeTopFrame, executeImageAction } from '../hal/browser';
+import { openSearchPage, readSearchResponse, stopSearchResponse, executeTopFrame, executeImageAction } from '../hal/browser';
 import { interact } from '../hal/document';
 import type { Image } from '../loader/image';
 
-const searches = new Map<number, { key: string; addresses: Set<string>; endpoint: string; unregister: () => void }>();
-function releaseSearch(id: number) {
-  searches.get(id)?.unregister();
+const searches = new Map<number, { key: string; addresses: Set<string>; endpoint: string; unregister: () => Promise<void> }>();
+function releaseSearch(id: number, removed = false) {
+  const search = searches.get(id);
   searches.delete(id);
+  if (!search) return;
+  const unregistering = search.unregister();
+  if (!removed) void unregistering.then(() => stopSearchResponse(id, search.key)).catch(() => {});
 }
 const owned = new Set<number>();
 function event(name: string, ...params: unknown[]) {
@@ -19,7 +22,9 @@ chrome.tabs.onActivated.addListener(({ tabId }) => {
 });
 chrome.tabs.onUpdated.addListener((id, change) => {
   if (!owned.has(id)) return;
-  if (change.status === 'complete') searches.get(id)?.unregister();
+  const search = searches.get(id);
+  if (change.url && search && !search.addresses.has(change.url.split('#')[0])) releaseSearch(id);
+  if (change.status === 'complete') void search?.unregister();
   if (change.pinned) {
     releaseSearch(id);
     owned.delete(id);
@@ -27,7 +32,7 @@ chrome.tabs.onUpdated.addListener((id, change) => {
   event('tabs.updated', id, { url: change.url, pinned: change.pinned, status: change.status });
 });
 chrome.tabs.onRemoved.addListener((id) => {
-  releaseSearch(id);
+  releaseSearch(id, true);
   owned.delete(id);
 });
 
@@ -63,12 +68,18 @@ export async function siteCall(image: Image, method: string, args: any[]) {
       addresses.add(variant.href);
     }
     const { id, active, key, unregister } = await openSearchPage(page.href, endpoint.href);
-    if (active) {
-      unregister();
-      throw new Error('搜索页已被接管。');
-    }
     owned.add(id);
-    searches.set(id, { key, addresses, endpoint: endpoint.href, unregister });
+    const search = { key, addresses, endpoint: endpoint.href, unregister };
+    searches.set(id, search);
+    try {
+      const tab = await chrome.tabs.get(id);
+      if (active || tab.active || tab.pinned || searches.get(id) !== search) throw new Error('搜索页已被接管。');
+      if (tab.status === 'complete') void unregister();
+    } catch (error) {
+      owned.delete(id);
+      releaseSearch(id);
+      throw error;
+    }
     return { id };
   }
   if (method === 'tabs.open') {
@@ -98,9 +109,10 @@ export async function siteCall(image: Image, method: string, args: any[]) {
       throw new Error('搜索任务页面已变化。');
     await allowed(job.endpoint, current);
     if (!owned.has(tabId) || searches.get(tabId) !== job) throw new Error('搜索页已被接管。');
-    job.unregister();
-    const response = await readSearchResponse(tabId, b, job.key, url);
-    if (response) releaseSearch(tabId);
+    void job.unregister();
+    const response = await readSearchResponse(tabId, b, job.key, [...job.addresses]);
+    if (!owned.has(tabId) || searches.get(tabId) !== job) throw new Error('搜索页已被接管。');
+    if (response) searches.delete(tabId);
     return response;
   }
   if (method === 'page.bind') return executeTopFrame({ tabId }, 'ISOLATED', () => location.href, []);

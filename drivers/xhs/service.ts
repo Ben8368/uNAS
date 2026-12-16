@@ -13,7 +13,7 @@ export const searchUrl = (place: string) => `${origin}/search_result/?keyword=${
 
 // 网站在同一文档内切换到综合结果地址，部分浏览器会同时去掉末尾斜杠。
 function searchAddresses(place: string) {
-  const initial = searchUrl(place);
+  const initial = new URL(searchUrl(place)).href;
   const canonical = initial.replace('/search_result/?', '/search_result?');
   return [initial, canonical, initial + '&type=51', canonical + '&type=51'];
 }

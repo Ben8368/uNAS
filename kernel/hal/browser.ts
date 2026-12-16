@@ -26,12 +26,8 @@ export async function openSearchPage(url: string, endpoint: string) {
     id, matches: [page.origin + page.pathname.replace(/\/$/, '') + '*'], js: ['search-response.js'],
     runAt: 'document_start', world: 'MAIN', persistAcrossSessions: false,
   }]);
-  let registered = true;
-  const unregister = () => {
-    if (!registered) return;
-    registered = false;
-    void chrome.scripting.unregisterContentScripts({ ids: [id] }).catch(() => {});
-  };
+  let unregistering: Promise<void> | undefined;
+  const unregister = () => unregistering ??= chrome.scripting.unregisterContentScripts({ ids: [id] }).catch(() => {});
   try {
     const tab = await browserTabs.open({ url: page.href, active: false });
     setTimeout(unregister, 45000);
@@ -42,18 +38,30 @@ export async function openSearchPage(url: string, endpoint: string) {
   }
 }
 
-export async function readSearchResponse(tabId: number, documentId: string, key: string, href: string) {
-  const { result } = await executeTopFrame({ tabId, documentIds: [documentId] }, 'MAIN', (key, href) => {
-    if (location.href !== href) return { status: 0, text: '' };
+export function stopSearchResponse(tabId: number, key: string) {
+  return executeTopFrame({ tabId }, 'MAIN', (key) => {
+    window[Symbol.for(key)]?.cancel();
+    return true;
+  }, [key]);
+}
+
+export async function readSearchResponse(tabId: number, documentId: string, key: string, addresses: string[]) {
+  const { result } = await executeTopFrame({ tabId, documentIds: [documentId] }, 'MAIN', (key: string, addresses: string[]) => {
     const slot = Symbol.for(key);
     const data = window[slot];
+    const url = new URL(location.href);
+    url.hash = '';
+    if (!addresses.includes(url.href)) {
+      data?.cancel();
+      return { status: 0, text: '' };
+    }
     if (!data?.ready) return null;
-    delete window[slot];
     const { status, text } = data;
+    data.cancel();
     if (!Number.isInteger(status) || typeof text !== 'string' || text.length > 2 * 1024 * 1024)
       return { status: 0, text: '' };
     return { status, text };
-  }, [key, href]);
+  }, [key, addresses]);
   return result;
 }
 

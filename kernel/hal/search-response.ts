@@ -12,23 +12,32 @@ function observeSearch() {
   const originalOpen = XMLHttpRequest.prototype.open;
   const originalSend = XMLHttpRequest.prototype.send;
   const targets = new WeakMap<XMLHttpRequest, URL>();
-  const state = { status: 0, text: '', ready: false };
+  const observer = new AbortController();
+  const { signal } = observer;
+  const state = { status: 0, text: '', ready: false, cancel };
   const slot = Symbol.for(key);
   if (window[slot]) return;
   Object.defineProperty(window, slot, { configurable: true, value: state });
   const stop = () => {
+    clearTimeout(timer);
+    observer.abort();
     if (window.fetch === observeFetch) window.fetch = originalFetch;
     if (XMLHttpRequest.prototype.open === open) XMLHttpRequest.prototype.open = originalOpen;
     if (XMLHttpRequest.prototype.send === send) XMLHttpRequest.prototype.send = originalSend;
   };
   const timer = setTimeout(() => finish(0, ''), 45000);
-  function finish(status: number, text: string) {
-    if (state.ready) return;
-    clearTimeout(timer);
+  function cancel() {
     stop();
+    window.removeEventListener('pagehide', cancel);
+    state.text = '';
+    if (window[slot] === state) delete window[slot];
+  }
+  function finish(status: number, text: string) {
+    if (signal.aborted) return;
     state.status = status;
-    state.text = text.length <= limit ? text : '';
+    state.text = text;
     state.ready = true;
+    stop();
   }
   function target(raw: string | URL) {
     try {
@@ -46,31 +55,66 @@ function observeSearch() {
     return params.get('keyword') === keyword && params.getAll('keyword').length === 1
       && (!params.has('page') || params.get('page') === '1');
   }
-  async function copy(response: Response) {
+  async function readText(body: ReadableStream<Uint8Array>, budget: number) {
+    const reader = body.getReader();
+    const cancelRead = () => { void reader.cancel().catch(() => {}); };
+    signal.addEventListener('abort', cancelRead, { once: true });
+    const decoder = new TextDecoder();
+    let size = 0, text = '';
     try {
-      if (!target(response.url) || response.redirected || !response.ok ||
-          !/^application\/json\b/i.test(response.headers.get('content-type') || '') ||
-          Number(response.headers.get('content-length')) > limit) return finish(response.status, '');
-      const reader = response.clone().body.getReader();
-      const decoder = new TextDecoder();
-      let size = 0, text = '';
-      while (true) {
+      while (!signal.aborted) {
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done) return signal.aborted ? null : text + decoder.decode();
         size += value.byteLength;
-        if (size > limit) {
-          void reader.cancel();
-          return finish(0, '');
-        }
+        if (size > budget) return null;
         text += decoder.decode(value, { stream: true });
       }
-      finish(response.status, text + decoder.decode());
-    } catch { finish(0, ''); }
+      return null;
+    } finally {
+      signal.removeEventListener('abort', cancelRead);
+      cancelRead();
+      reader.releaseLock();
+    }
+  }
+  async function matchesRequest(url: URL, request: Request) {
+    try {
+      const text = await readText(request.clone().body, 65536);
+      return text !== null && matches(url, text);
+    } catch { return false; }
+  }
+  async function copy(response: Response, matched: boolean | Promise<boolean>) {
+    if (!matched || signal.aborted) return;
+    let body: ReadableStream<Uint8Array> | undefined;
+    try {
+      // 在网站读取原响应前保留副本，确认请求匹配后才读取正文。
+      if (target(response.url) && !response.redirected && response.ok &&
+          /^application\/json\b/i.test(response.headers.get('content-type') || '') &&
+          !(Number(response.headers.get('content-length')) > limit)) body = response.clone().body;
+      if (!(matched === true || await matched) || signal.aborted) return;
+      const text = body ? await readText(body, limit) : '';
+      finish(text === null ? 0 : response.status, text ?? '');
+    } catch {
+      if (await matched) finish(0, '');
+    } finally {
+      if (body && !body.locked) void body.cancel().catch(() => {});
+    }
   }
   function observeFetch(input: RequestInfo | URL, init?: RequestInit) {
-    const url = target(input instanceof Request ? input.url : input);
+    const request = input instanceof Request ? input : null;
+    const url = target(request ? request.url : input as string | URL);
+    let matched: boolean | Promise<boolean> = false;
+    if (url && !signal.aborted) {
+      if (request?.body && init?.body == null) {
+        matched = matchesRequest(url, request).then((result) => {
+          matched = result;
+          return result;
+        });
+      } else matched = matches(url, init?.body);
+    }
     const result = originalFetch.call(window, input, init);
-    if (url && !state.ready && matches(url, init?.body)) void result.then(copy, () => finish(0, ''));
+    if (matched) void result.then((response) => copy(response, matched), async () => {
+      if (await matched) finish(0, '');
+    });
     return result;
   }
   function open(this: XMLHttpRequest, method: string, raw: string | URL) {
@@ -81,21 +125,26 @@ function observeSearch() {
   }
   function send(this: XMLHttpRequest, body?: Document | XMLHttpRequestBodyInit | null) {
     const url = targets.get(this);
-    if (url && !state.ready && matches(url, body)) {
-      this.addEventListener('loadend', () => {
+    if (url && !signal.aborted && matches(url, body)) {
+      this.addEventListener('loadend', (event) => {
         try {
+          if (!event.isTrusted || signal.aborted) return;
           if (!target(this.responseURL) || this.status !== 200 ||
               !/^application\/json\b/i.test(this.getResponseHeader('content-type') || '')) return finish(this.status, '');
-          if (Number(this.getResponseHeader('content-length')) > limit) return finish(0, '');
-          finish(this.status, this.responseType === 'json' ? JSON.stringify(this.response) : this.responseText);
+          if (!event.loaded || event.loaded > limit || Number(this.getResponseHeader('content-length')) > limit)
+            return finish(0, '');
+          const text = this.responseType === 'json' ? JSON.stringify(this.response) : this.responseText;
+          if (typeof text !== 'string' || text.length > limit || new TextEncoder().encode(text).length > limit)
+            return finish(0, '');
+          finish(this.status, text);
         } catch { finish(0, ''); }
-      }, { once: true });
+      }, { once: true, signal });
     }
     return originalSend.apply(this, arguments);
   }
   window.fetch = observeFetch;
   XMLHttpRequest.prototype.open = open;
   XMLHttpRequest.prototype.send = send;
-  window.addEventListener('pagehide', () => finish(0, ''), { once: true });
+  window.addEventListener('pagehide', cancel, { once: true });
 }
 observeSearch();

@@ -31,8 +31,10 @@ Object.assign(readSearch, { async operation(call,place,rows,cover) {
   const {result} = await call('read',{url:url.href,rows,fields:[
     'a.cover[href]',
     '[class*="ad-tag"]','video, [class*="video-icon"], [class*="play-icon"]',cover,
+    'a[href*="/explore/"], a[href*="/search_result/"], a[href*="/discovery/item/"]',
   ],guards:['[role="dialog"], [class*="login-container"], [class*="captcha"], [id*="captcha"]']});
   if (/登录|验证码|安全验证|人机验证|captcha/i.test(JSON.stringify(result.guards))
     || /访问受限|操作过于频繁|请求过于频繁|请完成安全验证/.test(result.head)) throw new Error('小红书要求登录或安全验证，请手动处理。');
-  return { result: { records: result.records } };
+  const records = result.records.map(([link, ad, video, image, fallback]) => [link ?? fallback, ad, video, image]);
+  return { result: { records } };
 } });

@@ -16,6 +16,7 @@ const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const json = async (file) => JSON.parse(await readFile(file, 'utf8'));
 
 const endpoint = 'https://so.xiaohongshu.com/api/sns/web/v2/search/notes';
+const place = "St. John's";
 const notes = Array.from({ length: 5 }, (_, index) => ({
   id: String(index).padStart(24, '0'), model_type: 'note',
   note_card: { type: 'normal', display_title: '测试笔记' + index, cover: { url_default: 'https://img.xhscdn.com/' + index + '.webp' } },
@@ -24,15 +25,17 @@ const searchPage = `<meta charset="utf-8"><body>
 <script>
   // Chrome 实站会在搜索文档内去掉路径末尾的斜杠，补充结果类型并移除片段。
   history.replaceState(null, '', '/search_result' + location.search + '&type=51');
-  const xhr = new XMLHttpRequest();
-  xhr.open('POST', '${endpoint}');
-  xhr.onload = () => {
-    for (const { id } of JSON.parse(xhr.responseText).data.items.reverse()) {
-      document.body.insertAdjacentHTML('beforeend', '<section class="note-item"><a href="/explore/' + id +
-        '"></a><a class="cover" href="/search_result/' + id + '?source=test"><img>图文</a></section>');
+  const keyword = new URL(location.href).searchParams.get('keyword');
+  const search = page => fetch(new Request('${endpoint}', { method: 'POST', body: JSON.stringify({ keyword, page }) }));
+  (async () => {
+    await search(2);
+    const { data } = await (await search(1)).json();
+    for (const { id } of data.items.reverse()) {
+      const links = Number(id) === 1 ? '<a href="/explore/' + id + '"><img>图文</a>' :
+        '<a href="/explore/' + id + '"></a><a class="cover" href="/search_result/' + id + '?source=test"><img>图文</a>';
+      document.body.insertAdjacentHTML('beforeend', '<section class="note-item">' + links + '</section>');
     }
-  };
-  xhr.send(JSON.stringify({ keyword: new URL(location.href).searchParams.get('keyword'), page: 1 }));
+  })();
 </script>`;
 
 const chatPage = `<meta charset="utf-8">
@@ -218,8 +221,9 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     if (offline) return route.abort();
     if (assets.has(url)) return route.fulfill({ body: assets.get(url) });
     if (url === endpoint) {
-      assert.equal(route.request().postDataJSON().keyword, '杭州西湖');
-      return route.fulfill({ json: { code: 0, success: true, data: { items: notes } },
+      const request = route.request().postDataJSON();
+      assert.equal(request.keyword, place);
+      return route.fulfill({ json: { code: 0, success: true, data: { items: request.page === 1 ? notes : [] } },
         headers: { 'access-control-allow-origin': '*' } });
     }
     if (url.startsWith('https://img.xhscdn.com/'))
@@ -253,6 +257,39 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     const item = packages.find((p) => name.includes('/' + p.tag + '/'));
     if (item) return route.fulfill({ body: await readFile(join(temp, item.tag, name.split('/').pop())) });
     return route.abort();
+  });
+  await t.test('XHR 在读取正文前检查大小，停止后清除观察状态', async () => {
+    const probe = await context.newPage();
+    try {
+      const origin = 'https://search-fixture.test';
+      const api = origin + '/api';
+      const key = '00000000-0000-0000-0000-000000000000';
+      const hash = new URLSearchParams({ 'unas-search': key, endpoint: api });
+      await probe.addInitScript({ path: join(dir, 'search-response.js') });
+      await probe.route(origin + '/search?*', route => route.fulfill({ body: '搜索页' }));
+      for (const [size, cancel, status, reads] of [[8, false, 200, 1], [2 * 1024 * 1024 + 1, false, 0, 0], [8, true, null, 0]]) {
+        await probe.route(api, route => route.fulfill({ contentType: 'application/json', body: ' '.repeat(size - 2) + '{}' }), { times: 1 });
+        await probe.goto(`${origin}/search?keyword=test&case=${size}-${cancel}#${hash}`);
+        const result = await probe.evaluate(async ({ api, key, cancel }) => {
+          const slot = Symbol.for(key);
+          const xhr = new XMLHttpRequest();
+          const getHeader = xhr.getResponseHeader.bind(xhr);
+          xhr.getResponseHeader = name => name === 'content-length' ? null : getHeader(name);
+          const getText = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'responseText').get;
+          let reads = 0;
+          Object.defineProperty(xhr, 'responseText', { get() { reads++; return getText.call(xhr); } });
+          xhr.open('POST', api);
+          xhr.send('keyword=test&page=1');
+          const done = new Promise(resolve => { xhr.onloadend = resolve; });
+          if (cancel) window[slot].cancel();
+          await done;
+          return { status: window[slot]?.status ?? null, reads, siteStatus: xhr.status };
+        }, { api, key, cancel });
+        assert.deepEqual(result, { status, reads, siteStatus: 200 });
+      }
+    } finally {
+      await probe.close();
+    }
   });
   await page.goto(url + '#demo');
   if (process.env.BOOT_PREVIEW) await page.screenshot({ path: join(process.env.BOOT_PREVIEW, 'boot.png') });
@@ -291,9 +328,9 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     .filter({ hasText: 'AutoOAI' })
     .getByText('打开', { exact: true })
     .click();
-  await frame.getByLabel(/或粘贴地点/).fill('杭州西湖');
+  await frame.getByLabel(/或粘贴地点/).fill(place);
   await frame.getByText('加入队列').click();
-  await frame.locator('summary').filter({ hasText: '杭州西湖 · 待处理' }).waitFor();
+  await frame.locator('summary').filter({ hasText: place + ' · 待处理' }).waitFor();
   await frame.getByRole('checkbox').check();
   await frame.getByText('开始核验').click();
   try {
@@ -325,7 +362,7 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     await page.goto(url);
     await ready();
     await frame.locator('#desktop-location-check').click();
-    const completed = frame.locator('summary').filter({ hasText: '杭州西湖 · 完成' });
+    const completed = frame.locator('summary').filter({ hasText: place + ' · 完成' });
     await completed.waitFor({ timeout: 16000 });
     await completed.press('Enter');
     assert.equal(await frame.getByText('打开笔记', { exact: true }).count(), 5);
@@ -381,7 +418,7 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
   assert.equal(patchDownloads, 1);
   assert.equal(downloads, 1);
   await frame.locator('#desktop-location-check').click();
-  await frame.locator('summary').filter({ hasText: '杭州西湖 · 完成' }).waitFor();
+  await frame.locator('summary').filter({ hasText: place + ' · 完成' }).waitFor();
   await page.goto('about:blank');
   await page.goto(url + '#recovery');
   const upload = page.locator('input[type=file]');
