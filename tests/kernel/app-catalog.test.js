@@ -181,6 +181,22 @@ test('package checks source origin, manifest identity, permissions, and artifact
   await assert.rejects(fetchArtifact(entry, '0.1.0'), /来源无效/);
 });
 
+test('optional workflow drivers preserve compatible signed dependencies', () => {
+  const workflow = { id: 'workflow', runtime: 'workflow', hostApiVersion: 2, entry: 'workflow.json',
+    capabilities: ['location.check'], dependencies: [], optionalRequires: ['images.search.v1', 'ai.vision.v1'], validate: JSON.parse };
+  const search = { id: 'search', runtime: 'site-adapter', hostApiVersion: 1, entry: 'search.json',
+    capabilities: [], dependencies: [], provides: ['images.search.v1'], validate: JSON.parse };
+  const unrelated = { ...search, id: 'unrelated', provides: ['other.cap.v1'] };
+  try {
+    setProfiles([workflow, search, unrelated]);
+    const resolve = dependencies => resolveRuntime('workflow', '1.2.0', 'workflow', 2, 'workflow.json', ['location.check'], dependencies);
+    assert.ok(resolve([]));
+    assert.ok(resolve(['search']));
+    assert.equal(resolve(['unrelated']), undefined);
+    assert.equal(resolve(['search', 'search']), undefined);
+    assert.equal(resolve(['missing']), undefined);
+  } finally { setProfiles([]); }
+});
 test('signed runtime selects the verified executable and accepts legacy packages', async t => {
   setProfiles([{ id:'location-check', runtime:'workflow', hostApiVersion:2, entry:'location-check.json', capabilities:['location.check'], dependencies:[], validate(source) {
     const data = JSON.parse(source);

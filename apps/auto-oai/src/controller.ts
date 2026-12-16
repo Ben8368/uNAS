@@ -3,10 +3,9 @@ import type { Artifact } from '@kernel/protocol';
 import { createTaskRuntime } from '@product/instances';
 import { PlatformError } from '@kernel/errors';
 import { executePlace, recoverReply, taskServices, type TaskServices } from './executor';
-import { emptyJob, interruptedStatus, normalizeSettings, recordTaskEvent, type Command, type Job, type Queue, type Run } from './state';
+import { emptyJob, interruptedStatus, normalizeSettings, recordTaskEvent, type Selection, type Command, type Job, type Queue, type Run } from './state';
 import { type QueueStore } from './store';
-import type { VisionAdapter } from '@webos/driver-sdk/contracts';
-import { search, vision } from './drivers';
+import { originalFilter, resolveSelection } from './drivers';
 import { SiteAdapterError } from '@webos/driver-sdk/page';
 
 const paused = () => new PlatformError('TASK_PAUSED', '用户已暂停核验。');
@@ -37,10 +36,13 @@ export function createLocationController(store: QueueStore, schedule: (active: b
     recordTaskEvent(queue, job);
   }
 
-  async function newWorkflow() {
+  async function authorizeSelection(selection: Selection) {
+    const { search, vision, origins } = resolveSelection(selection);
     const workflow = await services.getLocationWorkflow();
-    if (!workflow.dependencies.length) throw new Error('请更新工作流后再启动新任务。');
-    return workflow;
+    await services.requireSitePermissions(origins);
+    const images = await services.getSiteAdapter(search);
+    const chat = vision && await services.getSiteAdapter(vision);
+    return { workflow, images, chat };
   }
 
   async function processRun(signal: AbortSignal, progress: () => void) {
@@ -121,28 +123,27 @@ export function createLocationController(store: QueueStore, schedule: (active: b
             if (!pinned) throw new Error('缺少原任务的签名应用包。');
             workflow = await services.getLocationWorkflow(pinned);
           }
-          let visionAdapter: VisionAdapter | undefined;
-          if (workflow?.dependencies?.length || job.siteApplications) {
-            const identity = job.siteApplications?.find(app => app.id === vision.id);
-            const pinned = identity && queue.appArtifacts?.find(bundle => bundle.entry.id === identity.id
-              && bundle.entry.version === identity.version && bundle.entry.manifestSha256 === identity.manifestSha256);
-            if (!pinned) throw new Error('缺少原任务固定的视觉适配包。');
-            visionAdapter = (await services.getSiteAdapter(vision, pinned)).adapter;
-          }
+          const vision = originalFilter(job);
+          const identity = job.siteApplications?.find(app => app.id === vision.id);
+          const pinned = identity && queue.appArtifacts?.find(bundle => bundle.entry.id === identity.id
+            && bundle.entry.version === identity.version && bundle.entry.manifestSha256 === identity.manifestSha256);
+          if ((workflow?.dependencies.length || job.siteApplications || job.selection) && !pinned) throw new Error('缺少原任务固定的视觉适配包。');
+          const visionAdapter = (await services.getSiteAdapter(vision, pinned)).adapter;
           await recoverReply(job, queue.settings, checkpoint, signal, services, workflow, visionAdapter);
         } else {
-          await checkpoint({ status: 'running', phase: 'search', token: `LC${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}` });
-          const workflow = await newWorkflow();
-          const images = await services.getSiteAdapter(search);
-          const chat = await services.getSiteAdapter(vision);
+          await checkpoint({ status: 'running', phase: 'search', selection: run.selection,
+            token: `LC${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}` });
+          if (!run.selection) throw new Error('请重新选择物料来源后再开始。');
+          const { workflow, images, chat } = await authorizeSelection(run.selection);
           const { id, version, manifestSha256 } = workflow.artifact.entry;
-          const siteApplications = [images.artifact, chat.artifact].map(({ entry }) => ({
+          const artifacts = chat ? [images.artifact, chat.artifact] : [images.artifact];
+          const siteApplications = artifacts.map(({ entry }) => ({
             id: entry.id, version: entry.version, manifestSha256: entry.manifestSha256,
           }));
           await checkpoint({ application: { id, version, manifestSha256 }, siteApplications },
-            workflow.artifact, images.artifact, chat.artifact);
+            workflow.artifact, ...artifacts);
           await executePlace(job, queue.settings, checkpoint, signal, services, workflow,
-            { images: images.adapter, vision: chat.adapter, visionArtifact: chat.artifact });
+            { images: images.adapter, vision: chat?.adapter, visionArtifact: chat?.artifact });
         }
       } catch (error) {
         await recordFailure(run, job, error);
@@ -230,20 +231,23 @@ export function createLocationController(store: QueueStore, schedule: (active: b
         case 'reset-upload':
           queue.jobs = queue.jobs.map(job => job.id === message.id && job.status === 'review' ? emptyJob(job.id, job.place) : job);
           break;
-        case 'start':
-          if (message.consent !== true) throw new Error('请确认图片使用与提交授权。');
+        case 'start': {
+          const selection = message.selection;
+          if (!selection?.source || typeof selection.extra !== 'string' || selection.extra.length > 120) {
+            throw new Error('请选择物料来源，附加要求不能超过 120 字。');
+          }
+          if (selection.filter && message.consent !== true) throw new Error('请确认图片使用与提交授权。');
           if (!queue.jobs.some(job => job.status === 'pending')) throw new Error('没有待处理地点。');
-          await services.requireSitePermissions();
-          await newWorkflow();
-          await services.getSiteAdapter(search);
-          await services.getSiteAdapter(vision);
-          queue.active = { id: crypto.randomUUID() };
+          await authorizeSelection(selection);
+          queue.active = { id: crypto.randomUUID(), selection };
           break;
-        case 'recover':
-          if (!queue.jobs.some(job => job.id === message.id && job.status === 'uncertain')) throw new Error('该任务没有待核对的发送记录。');
-          await services.requireSitePermissions(true);
+        }
+        case 'recover': {
+          const job = queue.jobs.find(job => job.id === message.id && job.status === 'uncertain');
+          if (!job) throw new Error('该任务没有待核对的发送记录。');
           queue.active = { id: crypto.randomUUID(), recoveryId: message.id };
           break;
+        }
       }
       if (queue.active) await schedule(true);
       await saveQueue(queue);

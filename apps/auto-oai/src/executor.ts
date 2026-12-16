@@ -4,28 +4,35 @@ import { getCorePrompt, parseCoreReply } from './core';
 import { getLocationWorkflow, getSiteAdapter } from './application';
 import type { Artifact } from '@kernel/protocol';
 import * as sites from './sites';
-import { conversationUrl, type Chat, type Job, type Settings } from './state';
+import type { Chat, Job, Settings } from './state';
 import type { VisionAdapter, SearchAdapter } from '@webos/driver-sdk/contracts';
-import { paste, vision } from './drivers';
+import { originalFilter, resolveSelection, type filterDriver, type sourceDriver } from './drivers';
 
 export const taskServices = { ...sites, assertCoreReady, getCorePrompt, parseCoreReply, getLocationWorkflow, getSiteAdapter };
-export type TaskServices = typeof taskServices;
+type Vision = ReturnType<typeof filterDriver>;
+type Search = ReturnType<typeof sourceDriver>;
+export type TaskServices = typeof taskServices & Partial<Pick<Search['service'], 'findCovers' | 'readImage'>
+  & Pick<Vision['service'], 'openChat' | 'prepareChat' | 'sendChat' | 'reconnectChat' | 'readChat'>>;
 type Checkpoint = (patch: Partial<Job>) => Promise<void>;
 type Workflow = Awaited<ReturnType<typeof getLocationWorkflow>>;
 
-export async function recoverReply(job: Job, settings: Settings, save: Checkpoint, signal: AbortSignal, services: TaskServices, workflow?: Workflow, adapter: VisionAdapter = vision.service.legacyAdapter) {
+export async function recoverReply(job: Job, settings: Settings, save: Checkpoint, signal: AbortSignal, services: TaskServices, workflow?: Workflow, adapter?: VisionAdapter) {
+  const vision = originalFilter(job);
+  adapter ??= vision.service.legacyAdapter;
+  const { reconnectChat, readChat, conversationUrl } = { ...vision.service, ...services };
+  const chatSettings = { ...vision.service.selectors, ...settings };
   if (job.application && !workflow) throw new Error('缺少原任务的签名应用包。');
   if (!/^LC[A-Za-z0-9]{20}$/.test(job.token)) throw new Error('原任务没有可验证的核验编号。');
   const stableReads = workflow?.definition.workflow.stableReplyReads ?? 3;
-  await services.requireSitePermissions(true);
+  await services.requireSitePermissions(vision.service.origins);
   const core = await services.assertCoreReady(job.core);
-  const chat = await services.reconnectChat(job, signal, settings, adapter);
+  const chat = await reconnectChat(job, signal, chatSettings, adapter);
   await save({ chat, core });
   let previous = '';
   let parsedText = '';
   let repeats = 0;
   const results = await sites.waitFor(async () => {
-    const reply = await services.readChat(chat, settings, adapter, job.token, job.aiUrl);
+    const reply = await readChat(chat, chatSettings, adapter, job.token, job.aiUrl);
     const address = conversationUrl(reply.url);
     if (address && address !== job.aiUrl) await save({ aiUrl: address });
     const raw = reply.text || '';
@@ -49,8 +56,13 @@ export async function recoverReply(job: Job, settings: Settings, save: Checkpoin
 }
 
 export async function executePlace(job: Job, settings: Settings, save: Checkpoint, signal: AbortSignal, services: TaskServices, workflow: Workflow,
-  adapters: { images: SearchAdapter; vision: VisionAdapter; visionArtifact: Artifact }) {
-  await services.requireSitePermissions();
+  adapters: { images: SearchAdapter; vision?: VisionAdapter; visionArtifact?: Artifact }) {
+  const { search, vision, origins } = resolveSelection(job.selection);
+  const { findCovers, readImage } = { ...search.service, ...services };
+  const target = vision && { ...vision.service, ...services };
+  const searchSettings = { ...search.service.selectors, ...settings };
+  const chatSettings = vision && { ...vision.service.selectors, ...settings };
+  await services.requireSitePermissions(origins);
   const core = await services.assertCoreReady();
   await save({ core });
   const clipboard = new ImageClipboard(signal);
@@ -59,22 +71,28 @@ export async function executePlace(job: Job, settings: Settings, save: Checkpoin
   let prompt: string;
 
   try {
-    for (const step of workflow.definition.workflow.start) {
+    const steps = vision ? workflow.definition.workflow.start : ['find-covers'];
+    for (const step of steps) {
       signal.throwIfAborted();
       switch (step) {
         case 'find-covers': {
           await save({ phase: 'search' });
-          const covers = await services.findCovers(job.place, settings, signal, adapters.images);
+          const query = [job.place, job.selection.extra].filter(Boolean).join(' ');
+          const covers = await findCovers(query, searchSettings, signal, adapters.images);
           if (covers.length !== 5) throw new Error('地点核验需要 5 张有效封面。');
+          if (!vision) {
+            await save({ sources: covers, status: 'done', phase: '' });
+            return;
+          }
           await save({ sources: covers });
           break;
         }
         case 'read-images':
           await save({ phase: 'images' });
-          for (const [index, cover] of job.sources.entries()) clipboard.copy(await services.readImage(cover, index, signal));
+          for (const [index, cover] of job.sources.entries()) clipboard.copy(await readImage(cover, index, signal));
           break;
         case 'open-chat':
-          opened = await services.openChat(settings, adapters.vision, signal, 'paste');
+          opened = await target.openChat(chatSettings, adapters.vision, signal, 'paste');
           chat = opened.chat;
           break;
         case 'build-prompt':
@@ -83,25 +101,25 @@ export async function executePlace(job: Job, settings: Settings, save: Checkpoin
         case 'prepare-chat':
           await services.getLocationWorkflow(workflow.artifact);
           await services.getSiteAdapter(vision, adapters.visionArtifact);
-          await services.requireSitePermissions();
+          await services.requireSitePermissions(origins);
           await services.assertCoreReady(core);
           await save({ chat, aiUrl: chat.url, phase: 'uploading' });
           signal.throwIfAborted();
           await clipboard.paste(5, images =>
-            services.prepareChat(chat, settings, adapters.vision, images, prompt, job.token, signal, paste.service.pasteImages));
+            target.prepareChat(chat, chatSettings, adapters.vision, images, prompt, job.token, signal, vision.paste));
           await save({ phase: 'prepared' });
           break;
         case 'submit':
           await services.getLocationWorkflow(workflow.artifact);
           await services.getSiteAdapter(vision, adapters.visionArtifact);
-          await services.requireSitePermissions(true);
+          await services.requireSitePermissions(vision.service.origins);
           await services.assertCoreReady(core);
           await save({ phase: 'sending' });
           signal.throwIfAborted();
-          const receipt = await services.sendChat(chat, settings, adapters.vision, job.token, prompt);
-          if (!receipt?.address) throw new Error('豆包会话未确认，请核对发送结果。');
+          const receipt = await target.sendChat(chat, chatSettings, adapters.vision, job.token, prompt);
+          if (!receipt?.address) throw new Error('AI 会话未确认，请核对发送结果。');
           await save({ aiUrl: receipt.address });
-          if (!receipt.complete) throw new Error('豆包回复未完整结束，请核对原会话。');
+          if (!receipt.complete) throw new Error('AI 回复未完整结束，请核对原会话。');
           await save({ phase: 'reply', replyUntil: Date.now() + settings.timeout * 1000 });
           break;
         case 'collect-reply':

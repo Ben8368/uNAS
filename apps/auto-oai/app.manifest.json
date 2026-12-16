@@ -1,14 +1,10 @@
 {
-  "version": "0.0.1",
+  "version": "0.0.2",
   "title": "AutoOAI",
-  "description": "AutoOAI 地点核验工作流。请安装小红书和豆包应用完成网站适配。",
+  "description": "导入任务清单，按需收集图片和使用 AI 筛选物料。",
   "minimumHostVersion": "0.0.1",
   "runtime": "workflow",
-  "requires": ["images.search.v1", "ai.vision.v1", "images.paste.v1"],
-  "dependencies": [
-    "xhs-adapter",
-    "doubao-adapter"
-  ],
+  "optionalRequires": ["images.search.v1", "ai.vision.v1", "images.paste.v1"],
   "id": "location-check",
   "sourceDirectory": "auto-oai",
   "schemaVersion": 1,
@@ -23,7 +19,7 @@
   "background": "src/background.ts",
   "validator": "src/definition.ts",
   "labels": {
-    "location.check": "使用已授权的网站驱动和签名 Wasm 执行地点核验"
+    "location.check": "按需通过授权驱动收集图片，使用签名 Wasm 核验地点"
   },
   "legacyBefore": "1.1.0",
   "ui": "App.tsx",

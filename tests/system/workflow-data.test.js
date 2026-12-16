@@ -1,6 +1,7 @@
+import { searchUrl } from '../../drivers/xhs/service.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCSV, placesFromRows, exportCSV, searchUrl, makeJobs, navigateSearchTab, readUtf8File, jobFailureStatus } from '../../apps/auto-oai/src/workflow-data.ts';
+import { parseCSV, placesFromRows, exportCSV, makeJobs, navigateSearchTab, readUtf8File, jobFailureStatus } from '../../apps/auto-oai/src/workflow-data.ts';
 
 test('CSV header, quoted comma, and deduplication', () => {
   assert.deepEqual(placesFromRows(parseCSV('\uFEFF编号,地点\r\n1,"上海,外滩"\r\n2,东京塔\r\n3,东京塔')), ['上海,外滩', '东京塔']);
@@ -27,9 +28,9 @@ test('saved search tabs can be reused except for the overlay host or closed tabs
     update: async id => { calls.push(['update', id]); return {id}; },
     create: async () => { calls.push(['create']); return {id: 4}; },
   }};
-  assert.equal((await navigateSearchTab('外滩', 1, 1)).id, 4);
-  assert.equal((await navigateSearchTab('外滩', 2, 1)).id, 4);
-  assert.equal((await navigateSearchTab('外滩', 3, 1)).id, 3);
+  assert.equal((await navigateSearchTab('外滩', 1, 1, searchUrl)).id, 4);
+  assert.equal((await navigateSearchTab('外滩', 2, 1, searchUrl)).id, 4);
+  assert.equal((await navigateSearchTab('外滩', 3, 1, searchUrl)).id, 3);
   assert.deepEqual(calls, [['create'], ['get', 2], ['create'], ['get', 3], ['update', 3]]);
 });
 

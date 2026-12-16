@@ -5,6 +5,7 @@ import { isInitialUnasVersion } from '../security/release-series.mjs';
 type Binding = {
   id: string; runtime: string; hostApiVersion: number; entry: string;
   capabilities: string[]; dependencies: string[]; legacyBefore?: string;
+  optionalRequires?: string[]; provides?: string[];
   validate?: (source: string, id: string) => unknown;
 };
 const profiles = new Map<string, Binding>();
@@ -39,7 +40,15 @@ export function resolveRuntime(id: string, version: string, runtime: unknown, ap
   }
   if (!rule || rule.entry !== file) return;
   const legacy = rule.legacyBefore && !isInitialUnasVersion(version) && compareVersions(version, rule.legacyBefore) < 0;
-  if (!same(dependencies, legacy ? [] : rule.dependencies)) return;
+  if (!same(dependencies, legacy ? [] : rule.dependencies)) {
+    // 旧签名包可能把现已可选的驱动列为必需，仍逐项检查原依赖。
+    if (legacy || name !== 'workflow' || !rule.optionalRequires || !Array.isArray(dependencies)) return;
+    const additional = dependencies.filter(id => !rule.dependencies.includes(id));
+    if (!same(dependencies, [...rule.dependencies, ...additional]) || !additional.every(id => {
+      const driver = profiles.get(id);
+      return driver?.runtime === 'site-adapter' && driver.provides?.some(cap => rule.optionalRequires.includes(cap));
+    })) return;
+  }
   return { capabilities: rule.capabilities, read(source: string) {
     if (name === 'desktop') {
       if (JSON.parse(source)?.app !== id) throw new Error('桌面应用入口不匹配。');

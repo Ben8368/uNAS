@@ -4,7 +4,7 @@ import { browserPermissions } from '@kernel/browser'
 import { taskClient } from '@webos/runtime-sdk/client'
 import { locationAppId } from './definition'
 import type { Command, QueueView } from './state'
-import { siteOrigins, visionOrigins } from './state'
+import { originalFilter, resolveSelection } from './drivers'
 import { exportCSV, parseCSV, placesFromRows, readUtf8File } from './workflow-data'
 import { readXlsx } from '@webos/file-formats/xlsx'
 
@@ -34,15 +34,16 @@ export const locationHost: LocationHost = {
     }
     await command({ type: 'add', places })
   },
-  async start() {
-    await requestOrigins(siteOrigins)
-    await command({ type: 'start', consent: true })
+  async start(selection, consent) {
+    await requestOrigins(resolveSelection(selection).origins)
+    await command({ type: 'start', selection, consent })
   },
   async pause() { await command({ type: 'pause' }) },
   async retry() { await command({ type: 'retry' }) },
   async resetUpload(id) { await command({ type: 'reset-upload', id }) },
-  async recover(id) {
-    await requestOrigins(visionOrigins)
+  async recover(job) {
+    const { id } = job
+    await requestOrigins(originalFilter(job).service.origins)
     await command({ type: 'recover', id })
   },
   async exportResults(format) {

@@ -38,23 +38,25 @@ PAT 是最多 16 MiB 的 UTF-8 JSON，只有 `channel` 和 `payload` 两个字�
 
 ## 新增应用
 
-在 `apps/` 下添加应用目录和 `app.manifest.json`。目录名与安装 ID 不同时，用 `sourceDirectory` 声明实际目录名。桌面应用可参考 `apps/downloads`，设置 `ui`、`window`、`category`，并让 `desktop.json` 的 `app` 等于新 ID。签名包安装且启用后才显示入口。工作流还需 `validator`、`entry`、`background`、权限说明和驱动依赖。后台入口导出 `createBackground(context)`，返回命令集合 `commands`、处理函数 `command` 和恢复函数 `kick`。组装器为每个应用分别调用工厂，以清单 ID 绑定 IPC 服务、恢复闹钟和队列。应用通过 `context.schedule` 调度，通过 `context.openStore` 访问自己的队列。AutoOAI 使用 `auto-oai-location-check` 数据库和 `location-check-resume` 闹钟。
+在 `apps/` 下添加应用目录和 `app.manifest.json`。目录名与安装 ID 不同时，用 `sourceDirectory` 声明实际目录名。桌面应用可参考 `apps/downloads`，设置 `ui`、`window`、`category`，并让 `desktop.json` 的 `app` 等于新 ID。签名包安装且启用后才显示入口。工作流还需 `validator`、`entry`、`background` 和权限说明。后台入口导出 `createBackground(context)`，返回命令集合 `commands`、处理函数 `command` 和恢复函数 `kick`。组装器为每个应用分别调用工厂，以清单 ID 绑定 IPC 服务、恢复闹钟和队列。应用通过 `context.schedule` 调度，通过 `context.openStore` 访问自己的队列。
 
 ### 驱动解析
 
 驱动放在 `drivers/<平台>`。平台的域名、选择器、权限来源、地址生成和页面交互由驱动维护。清单的 `service` 指向随系统镜像编译的受信模块，模块导出以能力名为键的 `services`。每个 `provides` 能力都要有对应实现。签名包仍然只提供 `site-adapter.json`，由 `validator` 指向的模块校验来源、站点和操作字段。
 
-工作流用 `requires` 列出要调用的版本化能力，用 `dependencies` 指定允许的驱动包。组装和运行时都要求在该依赖范围内恰好找到一个提供方。新增其他应用的同类驱动不会改变现有绑定。以下调用可取得当前工作流的本地能力和已经验签的配置。
+工作流用 `requires` 和 `dependencies` 声明必需能力和驱动 ID。每项必需能力在依赖范围内须有唯一的提供方，通过 `driverFor` 解析。
+
+可选能力列在 `optionalRequires` 中，可以没有提供方，也可以有多个。使用 `optionalDrivers(appId, capability)` 列出候选，结合应用目录展示启用状态。用户选定后按 ID 解析并校验签名包。
 
 ```ts
-import { driverFor } from '@webos/driver-sdk/resolve';
+import { selectedDriver } from '@webos/driver-sdk/resolve';
 import { authorizeDriver } from '@webos/driver-sdk/authorize';
 
-const search = driverFor('location-check', 'images.search.v1');
+const search = selectedDriver(appId, 'images.search.v1', selectedId);
 const { adapter, artifact } = await authorizeDriver(search);
 ```
 
-`service`、`provides` 和 `requires` 属于受信组装信息。签名工作流按协议绑定具体依赖 ID。切换依赖 ID 需要更新签名工作流和配套系统镜像。小红书平台目录为 `drivers/xhs`，站点适配包 ID 为 `xhs-adapter`，独立搜索驱动 ID 为 `xhs-search`。两种包的发行入口见[驱动分发](driver-distribution.md)。
+能力声明和本地实现随签名系统镜像交付。更改必需依赖 ID 还需更新签名工作流。可选驱动在执行时校验启用状态、授权和网站权限，任务恢复时沿用已固定的签名身份。发行入口见[驱动分发](driver-distribution.md)。
 
 ### 沙箱应用
 

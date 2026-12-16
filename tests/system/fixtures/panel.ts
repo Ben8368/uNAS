@@ -1,11 +1,13 @@
 import {
-  sleep, navigateSearchTab, AI_URL, parseCSV, readUtf8File,
+  sleep, navigateSearchTab, parseCSV, readUtf8File,
   placesFromRows, makeJobs, statuses, exportCSV, jobFailureStatus,
 } from '../../../apps/auto-oai/src/workflow-data';
 import {assertCoreReady,getCorePrompt,parseCoreReply} from './lib/core-client';
 import {getBuildMetadata} from '@kernel/build';
 import {formatReleaseTime} from '@kernel/time';
 import {readXlsx} from '../../../packages/file-formats/xlsx';
+import { searchUrl } from '../../../drivers/xhs/service';
+import { AI_URL } from '../../../drivers/doubao/service';
 import {readSearch} from '../../../drivers/xhs/xhs';
 import {doubaoPage} from '../../../drivers/doubao/doubao';
 const $=(id:string):any=>document.getElementById(id);
@@ -270,7 +272,7 @@ async function inject(tabId, func, args, world: 'MAIN' | 'ISOLATED'): Promise<an
 async function waitTab(tabId,host){return waitFor(async()=>{const t=await chrome.tabs.get(tabId);if(t.status!=='complete'||!t.url)return {};let u;try{u=new URL(t.url);}catch{return {};};if(u.hostname!==host)return {error:'网页跳转到其他站点，请检查登录状态'};return {ok:true,value:t};},45000,'网页加载');}
 async function phase(j,p){j.phase=p;setStatus(`${j.place} · ${phaseLabels[p]||p}`);await persist();render();checkStop();}
 async function openSearch(place) {
-  const tab = await navigateSearchTab(place, searchTab, overlayHostTabId);
+  const tab = await navigateSearchTab(place, searchTab, overlayHostTabId, searchUrl);
   searchTab = tab.id;
   await persist();
   await waitTab(tab.id, 'www.xiaohongshu.com');

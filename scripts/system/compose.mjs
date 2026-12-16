@@ -44,7 +44,7 @@ export async function compose(output, kernelApi, features = {}) {
       providers.push(`{...${JSON.stringify({ id, title, provides: app.provides })},services:d${i} satisfies Record<${app.provides.map(name => JSON.stringify(name)).join(' | ')}, object>,validate:check${i}}`);
     }
     if (runtime === 'workflow') {
-      consumers.push({ id, dependencies, requires: app.requires ?? [] });
+      consumers.push({ id, dependencies, requires: app.requires ?? [], optionalRequires: app.optionalRequires ?? [] });
       workflows.push(`{id:${JSON.stringify(id)},load:()=>import(${p(app.ui)})}`);
     }
     if (app.background) {
@@ -53,12 +53,13 @@ export async function compose(output, kernelApi, features = {}) {
     }
     if (app.validator) imports.push(`import { validate as v${i} } from ${p(app.validator)};`);
     bindings.push(
-      `{...${JSON.stringify({ id, runtime, hostApiVersion, dependencies, entry, legacyBefore, labels, capabilities })},validate:${app.validator ? `v${i}` : 'undefined'}}`,
+      `{...${JSON.stringify({ id, runtime, hostApiVersion, dependencies, optionalRequires: app.optionalRequires, provides: app.provides, entry, legacyBefore, labels, capabilities })},validate:${app.validator ? `v${i}` : 'undefined'}}`,
     );
   }
   await mkdir(generated, { recursive: true });
   const dependencies = new Set(consumers.flatMap(app => app.dependencies));
-  const origins = [...new Set(apps.filter(app => dependencies.has(app.id)).flatMap(app => app.origins ?? []))];
+  const origins = [...new Set(apps.filter(app => dependencies.has(app.id)
+    || app.provides?.some(name => consumers.some(c => c.optionalRequires.includes(name)))).flatMap(app => app.origins ?? []))];
   await writeFile(join(generated, 'workflow-origins.json'), JSON.stringify(origins));
   await writeFile(join(generated, 'workflows.ts'), `export const desktop=[${workflows.join(',\n')}];\n`);
   await writeFile(join(generated, 'workflow-ui.ts'), "export { mountWorkflow } from '@webos/app-runtime/workflow';\n");

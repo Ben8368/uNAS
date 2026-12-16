@@ -222,7 +222,7 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     if (assets.has(url)) return route.fulfill({ body: assets.get(url) });
     if (url === endpoint) {
       const request = route.request().postDataJSON();
-      assert.equal(request.keyword, place);
+      assert.equal(request.keyword, place, JSON.stringify(request));
       return route.fulfill({ json: { code: 0, success: true, data: { items: request.page === 1 ? notes : [] } },
         headers: { 'access-control-allow-origin': '*' } });
     }
@@ -328,9 +328,20 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     .filter({ hasText: 'AutoOAI' })
     .getByText('打开', { exact: true })
     .click();
+  const appWindow = frame.locator('.auto-oai-app');
+  await appWindow.getByLabel(/或粘贴地点/).fill("St.");
+  await appWindow.getByLabel('附加要求').fill("John's");
+  await appWindow.getByText('加入队列').click();
+  await appWindow.getByLabel('物料来源').selectOption('xhs-adapter');
+  await appWindow.getByText('收集物料').click();
+  await appWindow.locator('summary').filter({ hasText: 'St. · 完成' }).waitFor({ timeout: 15000 });
+  assert.equal(sent.length, 0);
+  assert.ok(!context.pages().some(page => page.url().startsWith('https://www.doubao.com/')));
+  await appWindow.getByLabel('附加要求').fill('');
   await frame.getByLabel(/或粘贴地点/).fill(place);
   await frame.getByText('加入队列').click();
   await frame.locator('summary').filter({ hasText: place + ' · 待处理' }).waitFor();
+  await frame.getByLabel('AI 筛选').selectOption('doubao-adapter');
   await frame.getByRole('checkbox').check();
   await frame.getByText('开始核验').click();
   try {
@@ -365,14 +376,17 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     const completed = frame.locator('summary').filter({ hasText: place + ' · 完成' });
     await completed.waitFor({ timeout: 16000 });
     await completed.press('Enter');
-    assert.equal(await frame.getByText('打开笔记', { exact: true }).count(), 5);
+    assert.equal(await frame.getByText('打开笔记', { exact: true }).count(), 10);
+    const collected = frame.locator('.materials-queue li').filter({ hasText: 'St. · 完成' }).getByText('打开笔记', { exact: true }).first();
+    assert.equal(await collected.isEnabled(), true);
     const opened = context.waitForEvent('page', { timeout: 6000 });
-    await frame.getByText('打开笔记', { exact: true }).first().press('Enter');
+    const aiNotes = frame.locator('.materials-queue li').filter({ hasText: '图片 1 · 匹配 · 高 · 合成核验依据' });
+    await aiNotes.getByText('打开笔记', { exact: true }).first().press('Enter');
     const note = await opened;
     await note.waitForURL('https://www.xiaohongshu.com/search_result/' + notes[0].id + '?source=test', { timeout: 5000 });
     await note.getByText('测试笔记').waitFor({ timeout: 3000 });
     await note.close();
-    await frame.getByText('下载封面', { exact: true }).first().press('Enter');
+    await aiNotes.getByText('下载封面', { exact: true }).first().press('Enter');
     let saved;
     for (let i = 0; i < 50 && !saved; i++) {
       await page.waitForTimeout(120);

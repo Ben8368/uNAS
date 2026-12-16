@@ -15,6 +15,7 @@ export type Module = {
   origins?: string[];
   provides?: string[];
   dependencies?: string[];
+  optionalRequires?: string[];
 };
 export type System = { desktop: string; services: string; theme: string; modules: Module[] };
 type Manifest = {
@@ -117,6 +118,9 @@ export async function inspect(raw: string, fence?: string) {
             !Array.isArray(m.capabilities) ||
             m.capabilities.some((c) => typeof c !== 'string'))) ||
         (m.service && m.runtime !== 'workflow') ||
+        (m.optionalRequires !== undefined &&
+          (m.runtime !== 'workflow' || !Array.isArray(m.optionalRequires) ||
+            m.optionalRequires.some(name => typeof name !== 'string' || !/^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)*\.v[1-9]\d*$/.test(name)))) ||
         (m.provides !== undefined &&
           (m.runtime !== 'site-adapter' || !Array.isArray(m.provides) || m.provides.some(name => typeof name !== 'string'))) ||
         (m.origins &&

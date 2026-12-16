@@ -1,9 +1,7 @@
 import { browserTabs } from '@kernel/browser'
-import { search, searchUrl, vision } from './drivers';
-export { searchUrl, AI_URL } from './drivers';
 export { sleep } from '@webos/driver-sdk/page';
 
-export async function navigateSearchTab(place: string, savedTabId: number | null, hostTabId: number | null) {
+export async function navigateSearchTab(place: string, savedTabId: number | null, hostTabId: number | null, searchUrl: (place: string) => string) {
   let reusable = false;
   if (savedTabId !== null && savedTabId !== hostTabId) {
     try {
@@ -63,7 +61,7 @@ export function csvCell(v) {
   return '"'+s.replaceAll('"','""')+'"';
 }
 export function exportCSV(jobs) {
-  const rows=[['地点','任务状态','图片编号','核验结果','可信程度','视觉依据',`${search.title}笔记链接`,'图片来源链接',`${vision.title}会话`,'错误']];
+  const rows=[['地点','任务状态','图片编号','核验结果','可信程度','视觉依据','物料来源链接','图片来源链接','AI 会话','错误']];
   for(const j of jobs){const n=Math.max(j.sources.length,j.results.length,1);for(let i=0;i<n;i++){const s=j.sources[i]||{},r=j.results.find(x=>x.index===i+1)||{};rows.push([j.place,statuses[j.status],n===1&&!j.sources.length?'':i+1,r.result,r.confidence,r.reason,s.noteUrl,s.url,j.aiUrl,j.error]);}}
   return '\uFEFF'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n');
 }

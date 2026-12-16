@@ -56,7 +56,7 @@ test('signed catalog binds the versioned app assets and omits a revoked version'
   await assert.rejects(buildSampleDistribution({ ...options, sequence: 0 }), /sequence/);
 
   const bundles = await buildAppDistribution({ ...options, sequence: 3, revokedManifestDigests: [] });
-  assert.ok(bundles.every(({ entry }) => entry.version === '0.0.1' && entry.requirements.minimumHostVersion === '0.0.1'));
+  assert.ok(bundles.every(({ entry }) => entry.version === (entry.id === 'location-check' ? '0.0.2' : '0.0.1') && entry.requirements.minimumHostVersion === '0.0.1'));
   assert.deepEqual(bundles.map(bundle => bundle.entry.id), ['doubao-adapter', 'fetcher', 'location-check', 'place-list', 'sandbox-sample', 'workspace-settings', 'xhs-adapter']);
   assert.deepEqual(document(await readFile(catalogFile)).workspace,
     { kernelApi: 1, osApi: 1, title: 'uNAS', apps: ['place-list', 'sandbox-sample'],
@@ -94,7 +94,7 @@ test('signed catalog binds the versioned app assets and omits a revoked version'
   assert.equal(signedLocation.hostApiVersion, 2);
   assert.equal(signedLocation.runtime, 'workflow');
   assert.deepEqual(signedLocation.capabilities, ['location.check']);
-  assert.deepEqual(signedLocation.dependencies, ['xhs-adapter', 'doubao-adapter']);
+  assert.equal(Object.hasOwn(signedLocation, 'dependencies'), false);
   assert.deepEqual(signedLocation.entry, { file: 'location-check.json', size: locationSource.length, sha256: hash(locationSource) });
   assert.equal(JSON.parse(locationSource).workflow.recover, 'collect-reply');
 
