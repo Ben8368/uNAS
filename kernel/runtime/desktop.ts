@@ -15,6 +15,7 @@ import { capabilityLabels } from '../security/capabilities';
 import { runSandboxApp } from './sandbox';
 import { assertCoreReady } from '../loader/core-client';
 import { browserSystem } from '../hal/browser';
+import { openSearchSource } from './site-access';
 import { cancelBrowserDownload, listActiveDownloads, startBrowserDownload } from '../hal/downloads';
 
 export function desktop(image: Image) {
@@ -49,6 +50,8 @@ export function desktop(image: Image) {
           return browserSystem.platform();
         case 'downloads.start':
           return startBrowserDownload(a);
+        case 'search.source':
+          return openSearchSource(image, a, b);
         case 'downloads.list':
           return listActiveDownloads();
         case 'downloads.cancel':

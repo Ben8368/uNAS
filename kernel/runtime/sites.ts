@@ -1,46 +1,44 @@
-import { readLimited, assertCoreReady } from '../loader/core-client';
-import { installedApps } from '../loader/manager';
-import { executeTopFrame, executeImageAction } from '../hal/browser';
+import { assertCoreReady } from '../loader/core-client';
+import { imageBytes, siteAccess } from './site-access';
+import { openSearchPage, readSearchResponse, stopSearchResponse, executeTopFrame, executeImageAction } from '../hal/browser';
 import { interact } from '../hal/document';
 import type { Image } from '../loader/image';
 
+const searches = new Map<number, { key: string; addresses: Set<string>; endpoint: string; unregister: () => Promise<void> }>();
+function releaseSearch(id: number, removed = false) {
+  const search = searches.get(id);
+  searches.delete(id);
+  if (!search) return;
+  const unregistering = search.unregister();
+  if (!removed) void unregistering.then(() => stopSearchResponse(id, search.key)).catch(() => {});
+}
 const owned = new Set<number>();
 function event(name: string, ...params: unknown[]) {
   void chrome.runtime.sendMessage({ target: 'event', event: name, params }).catch(() => {});
 }
 chrome.tabs.onActivated.addListener(({ tabId }) => {
+  releaseSearch(tabId);
   if (owned.delete(tabId)) event('tabs.activated', { tabId });
 });
 chrome.tabs.onUpdated.addListener((id, change) => {
   if (!owned.has(id)) return;
-  if (change.pinned) owned.delete(id);
+  const search = searches.get(id);
+  if (change.url && search && !search.addresses.has(change.url.split('#')[0])) releaseSearch(id);
+  if (change.status === 'complete') void search?.unregister();
+  if (change.pinned) {
+    releaseSearch(id);
+    owned.delete(id);
+  }
   event('tabs.updated', id, { url: change.url, pinned: change.pinned, status: change.status });
 });
-chrome.tabs.onRemoved.addListener((id) => owned.delete(id));
+chrome.tabs.onRemoved.addListener((id) => {
+  releaseSearch(id, true);
+  owned.delete(id);
+});
 
 export async function siteCall(image: Image, method: string, args: any[]) {
   const [a, b, c] = args;
-  const { modules } = image.system;
-  async function authorizedOrigins(provides?: string) {
-    const state = await installedApps();
-    const enabled = (id: string) => {
-      const app = state.apps.find((item) => item.entry.id === id);
-      return (
-        app?.enabled &&
-        !state.revoked.includes(app.entry.manifestSha256) &&
-        modules.find((m) => m.id === id)?.capabilities?.every((name) => app.grants.includes(name))
-      );
-    };
-    const origins = modules
-      .filter((m) => m.service && enabled(m.id))
-      .flatMap((m) => m.dependencies)
-      .filter(enabled)
-      .map((id) => modules.find((m) => m.id === id))
-      .filter((m) => !provides || m?.provides?.includes(provides))
-      .flatMap((m) => m?.origins ?? []);
-    return origins;
-  }
-  const origins = await authorizedOrigins();
+  const { origins, allowed, authorizedOrigins } = await siteAccess(image);
   if (method === 'sites.has')
     return (
       Array.isArray(a) &&
@@ -48,42 +46,48 @@ export async function siteCall(image: Image, method: string, args: any[]) {
       a.every((o) => origins.includes(o)) &&
       chrome.permissions.contains({ origins: a })
     );
-  async function allowed(raw: string, currentOrigins = origins) {
-    const url = new URL(raw);
-    if (
-      url.protocol !== 'https:' ||
-      url.username ||
-      url.password ||
-      url.port ||
-      !currentOrigins.some((origin) => {
-        const host = origin.slice(8, -2);
-        return host.startsWith('*.')
-          ? url.hostname === host.slice(2) || url.hostname.endsWith(host.slice(1))
-          : url.hostname === host;
-      }) ||
-      !(await chrome.permissions.contains({ origins: [url.origin + '/*'] }))
-    )
-      throw new Error('站点未授权。');
-    return url;
+  if (method === 'search.open') {
+    if (!c?.wasmHash) throw new Error('缺少任务授权。');
+    await assertCoreReady(c);
+    const current = await authorizedOrigins('images.search.v1');
+    const page = await allowed(a, current);
+    const endpoint = await allowed(b, current);
+    if (!current.includes(page.origin + '/*') || !page.searchParams.get('keyword') || page.hash ||
+        !/^\/[\w/-]+$/.test(page.pathname) || endpoint.search || endpoint.hash)
+      throw new Error('搜索地址无效。');
+    const variants = args[3] ?? [page.href];
+    if (!Array.isArray(variants) || variants.length > 8) throw new Error('搜索地址无效。');
+    const addresses = new Set([page.href]);
+    for (const raw of variants) {
+      const variant = new URL(raw);
+      if (variant.origin !== page.origin || variant.username || variant.password || variant.hash ||
+          variant.pathname.replace(/\/$/, '') !== page.pathname.replace(/\/$/, '') ||
+          variant.searchParams.getAll('keyword').length !== 1 ||
+          variant.searchParams.get('keyword') !== page.searchParams.get('keyword'))
+        throw new Error('搜索地址与任务不符。');
+      addresses.add(variant.href);
+    }
+    const { id, active, key, unregister } = await openSearchPage(page.href, endpoint.href);
+    owned.add(id);
+    const search = { key, addresses, endpoint: endpoint.href, unregister };
+    searches.set(id, search);
+    try {
+      const tab = await chrome.tabs.get(id);
+      if (active || tab.active || tab.pinned || searches.get(id) !== search) throw new Error('搜索页已被接管。');
+      if (tab.status === 'complete') void unregister();
+    } catch (error) {
+      owned.delete(id);
+      releaseSearch(id);
+      throw error;
+    }
+    return { id };
   }
   if (method === 'tabs.open') {
     const { id, active } = await chrome.tabs.create({ url: (await allowed(a)).href, active: false });
     if (!active) owned.add(id);
     return { id, active };
   }
-  if (method === 'page.image') {
-    const response = await fetch(await allowed(a), {
-      credentials: 'omit',
-      redirect: 'error',
-      signal: AbortSignal.timeout(25000),
-    });
-    const type = response.headers.get('content-type')?.split(';')[0];
-    if (!response.ok || !/^image\/(jpeg|png|webp|avif)$/.test(type)) throw new Error('图片格式不受支持。');
-    const bytes = new Uint8Array(await readLimited(response, 8 * 1024 * 1024, '图片过大。'));
-    let text = '';
-    for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
-    return { type, base64: btoa(text) };
-  }
+  if (method === 'page.image') return imageBytes(await allowed(a));
   const tabId = typeof a === 'number' ? a : a?.tabId;
   if (!Number.isInteger(tabId) || tabId <= 0) throw new Error('无效的标签页。');
   const { active, pinned, url, pendingUrl, status } = await chrome.tabs.get(tabId);
@@ -96,20 +100,45 @@ export async function siteCall(image: Image, method: string, args: any[]) {
     owned.delete(tabId);
     return;
   }
+  if (method === 'search.read') {
+    const job = searches.get(tabId);
+    const current = await authorizedOrigins('images.search.v1');
+    const page = await allowed(url, current);
+    page.hash = '';
+    if (!job || !owned.has(tabId) || active || pinned || !job.addresses.has(page.href) || typeof b !== 'string' || !b)
+      throw new Error('搜索任务页面已变化。');
+    await allowed(job.endpoint, current);
+    if (!owned.has(tabId) || searches.get(tabId) !== job) throw new Error('搜索页已被接管。');
+    void job.unregister();
+    const response = await readSearchResponse(tabId, b, job.key, [...job.addresses]);
+    if (!owned.has(tabId) || searches.get(tabId) !== job) throw new Error('搜索页已被接管。');
+    if (response) searches.delete(tabId);
+    return response;
+  }
   if (method === 'page.bind') return executeTopFrame({ tabId }, 'ISOLATED', () => location.href, []);
   if (
     method === 'page.action' &&
     a.documentIds?.length === 1 &&
-    ['read', 'attach', 'upload', 'fill', 'send', 'uploads', 'request'].includes(b)
+    ['read', 'attach', 'upload', 'paste', 'fill', 'send', 'uploads', 'request'].includes(b)
   ) {
     if (b !== 'read') {
       if (!owned.has(tabId) || active || pinned || !c.core?.wasmHash)
         throw new Error('任务标签页的所有权已变化。');
       await assertCoreReady(c.core);
       const vision = b === 'uploads' || b === 'request';
-      const currentOrigins = await authorizedOrigins(vision ? 'ai.vision.v1' : undefined);
-      if (vision && !currentOrigins.includes(origin + '/*')) throw new Error('视觉驱动未授权此站点。');
+      const capability = b === 'paste' ? 'images.paste.v1' : vision ? 'ai.vision.v1' : undefined;
+      const currentOrigins = await authorizedOrigins(capability);
+      if (capability && !currentOrigins.includes(origin + '/*')) throw new Error('驱动未授权此站点。');
       await allowed(url, currentOrigins);
+      if (b === 'paste') {
+        const files = c.files;
+        if (c.url !== url || !Array.isArray(files) || files.length < 1 || files.length > 10 ||
+            files.length !== c.required || new Set(files.map(file => file?.name)).size !== files.length ||
+            files.some(file => typeof file?.name !== 'string' || !/^[\w.-]{1,128}\.(?:png|jpe?g|webp|avif)$/i.test(file.name) ||
+              !/^image\/(jpeg|png|webp|avif)$/.test(file.type) || typeof file.base64 !== 'string' ||
+              !file.base64.length || file.base64.length > 4 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(file.base64)))
+          throw new Error('待粘贴的图片无效。');
+      }
       const tab = await chrome.tabs.get(tabId);
       if (!owned.has(tabId) || tab.active || tab.pinned || tab.url !== url || (tab.pendingUrl && tab.pendingUrl !== url)) throw new Error('任务标签页已变化。');
     }

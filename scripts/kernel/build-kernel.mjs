@@ -129,6 +129,7 @@ const { metafile, outputFiles } = await build({
   tsconfig: 'tsconfig.kernel.json',
   entryPoints: {
     background: 'kernel/background-entry.ts',
+    'search-response': 'kernel/hal/search-response.ts',
     workspace: 'kernel/boot/workspace.ts',
     guest: 'kernel/runtime/guest.ts',
     offscreen: 'kernel/hal/offscreen-page.ts',

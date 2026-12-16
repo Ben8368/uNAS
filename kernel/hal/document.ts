@@ -94,15 +94,24 @@ export function interact(origin: string, action: string, input: any) {
     const control = controls.find((el) => matches(label(el), f.attachLabels));
     if (!control) throw new Error('未找到附件控件。');
     control.click();
-  } else if (action === 'upload' && !draft.trim() && !count && file) {
+  } else if ((action === 'paste' || action === 'upload' && file) && !draft.trim() && !count) {
     const transfer = new DataTransfer();
     for (const item of input.files) {
       const bytes = Uint8Array.from(atob(item.base64), (ch) => ch.charCodeAt(0));
       transfer.items.add(new File([bytes], item.name, { type: item.type }));
     }
-    file.files = transfer.files;
-    file.dispatchEvent(new Event('input', { bubbles: true }));
-    file.dispatchEvent(new Event('change', { bubbles: true }));
+    if (action === 'paste') {
+      if (transfer.files.length !== input.required || editor.disabled || editor.readOnly ||
+          !(editor.isContentEditable || editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement))
+        throw new Error('无法确认图片粘贴目标。');
+      editor.dispatchEvent(new ClipboardEvent('paste', {
+        bubbles: true, cancelable: true, composed: true, clipboardData: transfer,
+      }));
+    } else {
+      file.files = transfer.files;
+      file.dispatchEvent(new Event('input', { bubbles: true }));
+      file.dispatchEvent(new Event('change', { bubbles: true }));
+    }
   } else if (action === 'fill' && !draft.trim() && count === input.required) {
     editor.focus();
     if (editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement) {

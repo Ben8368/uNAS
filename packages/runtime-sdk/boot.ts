@@ -264,6 +264,10 @@ export function executeTopFrame(target: any, _world: string, func: any, args: an
   );
 }
 export const imageBytes = (url: string) => call('page.image', url);
+export const openSearchPage = (url: string, endpoint: string, addresses: string[]) =>
+  call('search.open', url, endpoint, pinned, addresses);
+export const readSearchResponse = (tabId: number, documentId: string) => call('search.read', tabId, documentId);
+export const openSearchSource = (url: string, download: boolean) => call('search.source', url, download);
 
 export function executeImageAction(target: any, action: 'uploads' | 'request', input: any) {
   return call('page.action', target, action, { ...input, core: pinned });

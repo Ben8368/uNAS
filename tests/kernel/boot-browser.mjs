@@ -15,17 +15,28 @@ const wasmPath = 'core/target/wasm32-unknown-unknown/release/webos.wasm';
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const json = async (file) => JSON.parse(await readFile(file, 'utf8'));
 
-const searchPage =
-  '<meta charset="utf-8">' +
-  Array.from(
-    { length: 5 },
-    (_, index) =>
-      '<section class="note-item"><a class="cover" href="/explore/fixture-' +
-      index +
-      '"><img width="160" height="160" src="https://img.xhscdn.com/' +
-      index +
-      '.webp"></a></section>',
-  ).join('');
+const endpoint = 'https://so.xiaohongshu.com/api/sns/web/v2/search/notes';
+const place = "St. John's";
+const notes = Array.from({ length: 5 }, (_, index) => ({
+  id: String(index).padStart(24, '0'), model_type: 'note',
+  note_card: { type: 'normal', display_title: '测试笔记' + index, cover: { url_default: 'https://img.xhscdn.com/' + index + '.webp' } },
+}));
+const searchPage = `<meta charset="utf-8"><body>
+<script>
+  // Chrome 实站会在搜索文档内去掉路径末尾的斜杠，补充结果类型并移除片段。
+  history.replaceState(null, '', '/search_result' + location.search + '&type=51');
+  const keyword = new URL(location.href).searchParams.get('keyword');
+  const search = page => fetch(new Request('${endpoint}', { method: 'POST', body: JSON.stringify({ keyword, page }) }));
+  (async () => {
+    await search(2);
+    const { data } = await (await search(1)).json();
+    for (const { id } of data.items.reverse()) {
+      const links = Number(id) === 1 ? '<a href="/explore/' + id + '"><img>图文</a>' :
+        '<a href="/explore/' + id + '"></a><a class="cover" href="/search_result/' + id + '?source=test"><img>图文</a>';
+      document.body.insertAdjacentHTML('beforeend', '<section class="note-item">' + links + '</section>');
+    }
+  })();
+</script>`;
 
 const chatPage = `<meta charset="utf-8">
 <div id="input-engine-container">
@@ -36,13 +47,19 @@ const chatPage = `<meta charset="utf-8">
 </div>
 <pre data-message-role="assistant"></pre>
 <script>
-  const file = document.querySelector('input');
+  const editor = document.querySelector('[contenteditable]');
+  document.querySelector('input').onchange = () => localStorage.setItem('fileChanged', '1');
   const reply = document.querySelector('pre');
   const previews = document.querySelector('[data-testid=attachment_area]');
   const token = location.pathname.split('/').at(-1);
   function restore() { reply.textContent = localStorage.getItem('reply-' + token) || ''; }
-  file.onchange = () => {
-    previews.replaceChildren(...Array.from(file.files, (item, index) => {
+  editor.onpaste = event => {
+    event.preventDefault();
+    const files = Array.from(event.clipboardData.files);
+    localStorage.setItem('pastes', String(1 + Number(localStorage.getItem('pastes'))));
+    localStorage.setItem('pastedNames', JSON.stringify(files.map(item => item.name)));
+    if (files.some(item => !item.size || !item.type.startsWith('image/'))) return;
+    previews.replaceChildren(...Array.from(files, (item, index) => {
       const card = document.createElement('div');
       card.dataset.kind = 'image';
       card.setAttribute('aria-label', item.name);
@@ -135,7 +152,7 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
   assert.ok(patch);
   const packages = await buildAppDistribution({ key: app, output: temp, sequence: 1 });
   // 为合成站点预留路由接管时间，所有外部 DNS 已禁用。
-  const background = join(temp, 'kernel', 'background-entry.ts');
+  const entries = ['background-entry.ts', 'boot/workspace.ts'].map(path => join(temp, 'kernel', path));
   const signer = key();
   const event = join(temp, 'release.json');
   await writeFile(
@@ -146,9 +163,9 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     }),
   );
   await copyKernelFixture(temp);
-  await writeFile(
-    background,
-    (await readFile(background, 'utf8')) +
+  for (const entry of entries) await writeFile(
+    entry,
+    (await readFile(entry, 'utf8')) +
       "\nconst createTab = chrome.tabs.create.bind(chrome.tabs);\nchrome.tabs.create = async options => {\n  if (!options.url?.startsWith('https://www.')) return createTab(options);\n  const tab = await createTab({ ...options, url: 'about:blank' });\n  await new Promise(resolve => setTimeout(resolve, 500));\n  return chrome.tabs.update(tab.id, { url: options.url });\n};\n",
   );
   execFileSync(process.execPath, ['scripts/kernel/build-kernel.mjs', '--release'], {
@@ -174,6 +191,7 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
   const photo = await readFile(join(root, 'system/resources/static/wallpaper.webp'));
   context = await chromium.launchPersistentContext(join(temp, 'profile'), {
     headless: true,
+    downloadsPath: join(temp, 'downloads'),
     channel: 'chromium',
     executablePath: process.env.CHROMIUM_EXECUTABLE,
     args: [
@@ -202,8 +220,16 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     const name = new URL(url).pathname;
     if (offline) return route.abort();
     if (assets.has(url)) return route.fulfill({ body: assets.get(url) });
+    if (url === endpoint) {
+      const request = route.request().postDataJSON();
+      assert.equal(request.keyword, place);
+      return route.fulfill({ json: { code: 0, success: true, data: { items: request.page === 1 ? notes : [] } },
+        headers: { 'access-control-allow-origin': '*' } });
+    }
     if (url.startsWith('https://img.xhscdn.com/'))
       return route.fulfill({ body: photo, contentType: 'image/webp' });
+    if (url.startsWith('https://www.xiaohongshu.com/search_result/' + notes[0].id))
+      return route.fulfill({ body: '<meta charset="utf-8"><p>测试笔记</p>', contentType: 'text/html' });
     if (url.startsWith('https://www.xiaohongshu.com/'))
       return route.fulfill({ body: searchPage, contentType: 'text/html' });
     if (url.startsWith('https://www.doubao.com/') && name === '/chat/completion') {
@@ -231,6 +257,39 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     const item = packages.find((p) => name.includes('/' + p.tag + '/'));
     if (item) return route.fulfill({ body: await readFile(join(temp, item.tag, name.split('/').pop())) });
     return route.abort();
+  });
+  await t.test('XHR 在读取正文前检查大小，停止后清除观察状态', async () => {
+    const probe = await context.newPage();
+    try {
+      const origin = 'https://search-fixture.test';
+      const api = origin + '/api';
+      const key = '00000000-0000-0000-0000-000000000000';
+      const hash = new URLSearchParams({ 'unas-search': key, endpoint: api });
+      await probe.addInitScript({ path: join(dir, 'search-response.js') });
+      await probe.route(origin + '/search?*', route => route.fulfill({ body: '搜索页' }));
+      for (const [size, cancel, status, reads] of [[8, false, 200, 1], [2 * 1024 * 1024 + 1, false, 0, 0], [8, true, null, 0]]) {
+        await probe.route(api, route => route.fulfill({ contentType: 'application/json', body: ' '.repeat(size - 2) + '{}' }), { times: 1 });
+        await probe.goto(`${origin}/search?keyword=test&case=${size}-${cancel}#${hash}`);
+        const result = await probe.evaluate(async ({ api, key, cancel }) => {
+          const slot = Symbol.for(key);
+          const xhr = new XMLHttpRequest();
+          const getHeader = xhr.getResponseHeader.bind(xhr);
+          xhr.getResponseHeader = name => name === 'content-length' ? null : getHeader(name);
+          const getText = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'responseText').get;
+          let reads = 0;
+          Object.defineProperty(xhr, 'responseText', { get() { reads++; return getText.call(xhr); } });
+          xhr.open('POST', api);
+          xhr.send('keyword=test&page=1');
+          const done = new Promise(resolve => { xhr.onloadend = resolve; });
+          if (cancel) window[slot].cancel();
+          await done;
+          return { status: window[slot]?.status ?? null, reads, siteStatus: xhr.status };
+        }, { api, key, cancel });
+        assert.deepEqual(result, { status, reads, siteStatus: 200 });
+      }
+    } finally {
+      await probe.close();
+    }
   });
   await page.goto(url + '#demo');
   if (process.env.BOOT_PREVIEW) await page.screenshot({ path: join(process.env.BOOT_PREVIEW, 'boot.png') });
@@ -269,9 +328,9 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     .filter({ hasText: 'AutoOAI' })
     .getByText('打开', { exact: true })
     .click();
-  await frame.getByLabel(/或粘贴地点/).fill('杭州西湖');
+  await frame.getByLabel(/或粘贴地点/).fill(place);
   await frame.getByText('加入队列').click();
-  await frame.locator('summary').filter({ hasText: '杭州西湖 · 待处理' }).waitFor();
+  await frame.locator('summary').filter({ hasText: place + ' · 待处理' }).waitFor();
   await frame.getByRole('checkbox').check();
   await frame.getByText('开始核验').click();
   try {
@@ -291,6 +350,11 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     assert.equal(sent.length, 1);
     assert.deepEqual(sent[0].attachments.map(item => item.image.key), [0, 1, 2, 3, 4].map(i => 'remote-' + i));
     assert.equal(await chat.evaluate(() => localStorage.getItem('clicked')), null);
+    assert.equal(await chat.evaluate(() => localStorage.getItem('pastes')), '1');
+    assert.equal(await chat.evaluate(() => localStorage.getItem('fileChanged')), null);
+    assert.deepEqual(await chat.evaluate(() => JSON.parse(localStorage.getItem('pastedNames'))),
+      [1, 2, 3, 4, 5].map(index => 'image_' + index + '.webp'));
+    assert.equal(await sw.evaluate(async () => (await chrome.downloads.search({})).length), 0);
     // 关闭桌面后，独立的后台应继续读取并持久化结果。
     await page.goto('about:blank');
     await chat.evaluate((token) => window.seedReply(token), sent[0].token);
@@ -298,7 +362,25 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     await page.goto(url);
     await ready();
     await frame.locator('#desktop-location-check').click();
-    await frame.locator('summary').filter({ hasText: '杭州西湖 · 完成' }).waitFor({ timeout: 16000 });
+    const completed = frame.locator('summary').filter({ hasText: place + ' · 完成' });
+    await completed.waitFor({ timeout: 16000 });
+    await completed.press('Enter');
+    assert.equal(await frame.getByText('打开笔记', { exact: true }).count(), 5);
+    const opened = context.waitForEvent('page', { timeout: 6000 });
+    await frame.getByText('打开笔记', { exact: true }).first().press('Enter');
+    const note = await opened;
+    await note.waitForURL('https://www.xiaohongshu.com/search_result/' + notes[0].id + '?source=test', { timeout: 5000 });
+    await note.getByText('测试笔记').waitFor({ timeout: 3000 });
+    await note.close();
+    await frame.getByText('下载封面', { exact: true }).first().press('Enter');
+    let saved;
+    for (let i = 0; i < 50 && !saved; i++) {
+      await page.waitForTimeout(120);
+      saved = await sw.evaluate(async () => (await chrome.downloads.search({ state: 'complete' }))
+        .find(item => item.mime === 'image/webp')?.filename);
+    }
+    assert.ok(saved, '必须下载响应中提供的封面');
+    assert.equal(hash(await readFile(saved)), hash(photo));
   } catch (error) {
     console.log(
       (
@@ -336,7 +418,7 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
   assert.equal(patchDownloads, 1);
   assert.equal(downloads, 1);
   await frame.locator('#desktop-location-check').click();
-  await frame.locator('summary').filter({ hasText: '杭州西湖 · 完成' }).waitFor();
+  await frame.locator('summary').filter({ hasText: place + ' · 完成' }).waitFor();
   await page.goto('about:blank');
   await page.goto(url + '#recovery');
   const upload = page.locator('input[type=file]');

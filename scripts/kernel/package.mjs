@@ -29,8 +29,8 @@ const paths = entries
   .map((entry) => relative(outputDir, resolve(entry.parentPath, entry.name)))
   .sort();
 const allowed =
-  /^(?:manifest\.json|build-meta\.json|(?:app-sandbox|guest|workspace|offscreen)\.(?:html|js)|background\.js|workspace\.css|icons\/icon(?:16|48|128)\.png)$/;
-if (paths.length !== 15 || paths.some((p) => !allowed.test(p.split(sep).join('/'))))
+  /^(?:manifest\.json|build-meta\.json|(?:app-sandbox|guest|workspace|offscreen)\.(?:html|js)|(?:background|search-response)\.js|workspace\.css|icons\/icon(?:16|48|128)\.png)$/;
+if (paths.length !== 16 || paths.some((p) => !allowed.test(p.split(sep).join('/'))))
   throw new Error('扩展产物白名单不匹配。');
 const files = await Promise.all(
   paths.map(async (path) => [

@@ -17,6 +17,54 @@ export const browserTabs = {
   close: (id: number) => chrome.tabs.remove(id),
 };
 
+export async function openSearchPage(url: string, endpoint: string) {
+  const page = new URL(url);
+  const key = crypto.randomUUID();
+  const id = 'search-' + key;
+  page.hash = new URLSearchParams({ 'unas-search': key, endpoint }).toString();
+  await chrome.scripting.registerContentScripts([{
+    id, matches: [page.origin + page.pathname.replace(/\/$/, '') + '*'], js: ['search-response.js'],
+    runAt: 'document_start', world: 'MAIN', persistAcrossSessions: false,
+  }]);
+  let unregistering: Promise<void> | undefined;
+  const unregister = () => unregistering ??= chrome.scripting.unregisterContentScripts({ ids: [id] }).catch(() => {});
+  try {
+    const tab = await browserTabs.open({ url: page.href, active: false });
+    setTimeout(unregister, 45000);
+    return { id: tab.id, active: tab.active, key, unregister };
+  } catch (error) {
+    unregister();
+    throw error;
+  }
+}
+
+export function stopSearchResponse(tabId: number, key: string) {
+  return executeTopFrame({ tabId }, 'MAIN', (key) => {
+    window[Symbol.for(key)]?.cancel();
+    return true;
+  }, [key]);
+}
+
+export async function readSearchResponse(tabId: number, documentId: string, key: string, addresses: string[]) {
+  const { result } = await executeTopFrame({ tabId, documentIds: [documentId] }, 'MAIN', (key: string, addresses: string[]) => {
+    const slot = Symbol.for(key);
+    const data = window[slot];
+    const url = new URL(location.href);
+    url.hash = '';
+    if (!addresses.includes(url.href)) {
+      data?.cancel();
+      return { status: 0, text: '' };
+    }
+    if (!data?.ready) return null;
+    const { status, text } = data;
+    data.cancel();
+    if (!Number.isInteger(status) || typeof text !== 'string' || text.length > 2 * 1024 * 1024)
+      return { status: 0, text: '' };
+    return { status, text };
+  }, [key, addresses]);
+  return result;
+}
+
 export const browserPermissions = {
   has: (permission: chrome.runtime.ManifestPermission) => chrome.permissions.contains({ permissions: [permission] }),
   hasOrigins: (origins: string[]) => chrome.permissions.contains({ origins }),
