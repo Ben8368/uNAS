@@ -98,7 +98,7 @@ export async function siteCall(image: Image, method: string, args: any[]) {
   if (
     method === 'page.action' &&
     a.documentIds?.length === 1 &&
-    ['read', 'attach', 'upload', 'fill', 'send'].includes(b)
+    ['read', 'attach', 'upload', 'fill', 'send', 'request'].includes(b)
   ) {
     if (b !== 'read') {
       if (!owned.has(tabId) || active || pinned || !c.core?.wasmHash)

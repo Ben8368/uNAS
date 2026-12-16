@@ -18,6 +18,18 @@ export async function doubaoPage(action:string, config:any, payload:any={}) {
     const result=regions.map(text).filter(t=>t.includes(payload.token));
     return {text:(result.length?result.join('\n'):body).slice(-150000),url:location.href,composerText:first(document,config.editor)?.value||text(first(document,config.editor))};
   }
+  if(action==='request'){
+    if(payload.expectedPath&&location.pathname!==payload.expectedPath)return {error:'豆包会话已切换'};
+    const id=()=>crypto.randomUUID();
+    const existing=location.pathname.match(/^\/chat\/(\d+)\/?$/)?.[1]||'';
+    const body={
+      client_meta:{local_conversation_id:existing?'local_'+Date.now():'local_'+Date.now(),conversation_id:existing,bot_id:'',last_section_id:'',last_message_index:{},local_permissions:[]},
+      messages:[{local_message_id:id(),content_block:[{block_type:10000,content:{text_block:{text:payload.prompt,icon_url:'',icon_url_dark:'',summary:''}},block_id:id(),parent_id:'',meta_info:{},extra_info:{},append_fields:{}}],message_status:0}],
+      option:{send_message_scene:'',create_time_ms:Date.now(),collect_id:'',is_audio:false,answer_with_suggest:false,agent_mode:2,tts_switch:false,need_deep_think:0,click_clear_context:false,from_suggest:false,is_regen:false,is_replace:false,is_from_click_option:false,is_from_click_softlink:false,disable_sse_cache:false,select_text_action:'',is_select_text:false,resend_for_regen:false,scene_type:0,unique_key:id(),start_seq:0,need_create_conversation:!existing,conversation_init_option:{need_ack_conversation:true},conversation_init_ext:{model_item_key:'',reasoning_effort:'',mode_id:'1'},regen_query_id:[]},user_context:[],ext:{agent_mode:'2',use_deep_think:'0',sub_conv_firstmet_type:'',general_task_param:'',collection_id:'',is_finish:'',conversation_init_option:'',commerce_credit_config_enable:''}
+    };
+    return fetch('/chat/completion?aid=497858&device_platform=web&language=zh&real_aid=497858&samantha_web=1&version_code=200800',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json','Agw-Js-Conv':'str'},body:JSON.stringify(body),signal:AbortSignal.timeout(60000)})
+      .then(async response=>({status:response.status,type:response.headers.get('content-type')||'',text:await response.text()}));
+  }
   const editor=first(document,config.editor);if(!editor)return {ready:false,selectorMissing:'未找到豆包输入框。'};
   const sendCandidates=all(document,config.send).filter(visible);
   let root=config.composer?editor.closest(config.composer):null;
@@ -78,6 +90,13 @@ Object.assign(doubaoPage, { async operation(call,action,config,payload) {
       busySelector:'[role="progressbar"], [aria-busy="true"], [class*="uploading"], [class*="upload-loading"]',
       busyLabels:['上传中','正在上传','上传失败'] },
   };
+  if(action==='request'){
+    const conversationId=url.pathname.match(/^\/chat\/(\d+)\/?$/)?.[1]||'';
+    const id=()=>crypto.randomUUID();
+    const body={client_meta:{local_conversation_id:'local_'+Date.now(),conversation_id:conversationId,bot_id:'',last_section_id:'',last_message_index:{},local_permissions:[]},messages:[{local_message_id:id(),content_block:[{block_type:10000,content:{text_block:{text:payload.prompt,icon_url:'',icon_url_dark:'',summary:''}},block_id:id(),parent_id:'',meta_info:{},extra_info:{},append_fields:{}}],message_status:0}],option:{send_message_scene:'',create_time_ms:Date.now(),collect_id:'',is_audio:false,answer_with_suggest:false,agent_mode:2,tts_switch:false,need_deep_think:0,click_clear_context:false,from_suggest:false,is_regen:false,is_replace:false,is_from_click_option:false,is_from_click_softlink:false,disable_sse_cache:false,select_text_action:'',is_select_text:false,resend_for_regen:false,scene_type:0,unique_key:id(),start_seq:0,need_create_conversation:!conversationId,conversation_init_option:{need_ack_conversation:true},conversation_init_ext:{model_item_key:'',reasoning_effort:'',mode_id:'1'},regen_query_id:[]},user_context:[],ext:{agent_mode:'2',use_deep_think:'0',sub_conv_firstmet_type:'',general_task_param:'',collection_id:'',is_finish:'',conversation_init_option:'',commerce_credit_config_enable:''}};
+    const {result}=await call('request',{url:url.href,path:'/chat/completion',body});
+    return {result};
+  }
   async function snapshot() {
     const {result} = await call('read',input);
     if (/登录|验证码|安全验证|人机验证|captcha/i.test(JSON.stringify(result.guards[0]))

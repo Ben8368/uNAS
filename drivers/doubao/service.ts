@@ -143,8 +143,21 @@ export async function prepareChat(chat: Chat, settings: Settings, adapter: Visio
 }
 
 export async function sendChat(chat: Chat, settings: Settings, adapter: VisionAdapter, token: string, prompt: string) {
-  const result = await useChat(chat, settings, adapter, 'send', { token, prompt });
-  if (!result.clicked) throw new Error('发送状态不明确。');
+  const { result } = await executeTopFrame({ tabId: chat.tabId, documentIds: [chat.documentId] }, 'MAIN', doubaoPage,
+    ['request', chatSettings(settings, adapter), { prompt, expectedPath: new URL(chat.url).pathname }]);
+  if (result.status !== 200 || !result.type.includes('text/event-stream')) throw new Error('豆包直发请求失败。');
+  const events = result.text.split(/\r?\n/);
+  const payloads: Array<{ event: string; data: any }> = [];
+  for (let i = 0; i < events.length; i++) {
+    if (!events[i].startsWith('event:')) continue;
+    const event = events[i].slice(6).trim();
+    const data = events[i + 1]?.startsWith('data:') ? events[i + 1].slice(5).trim() : '';
+    try { payloads.push({ event, data: JSON.parse(data) }); } catch { }
+  }
+  const ack = payloads.find(item => item.event === 'SSE_ACK')?.data?.ack_client_meta;
+  const done = payloads.some(item => item.event === 'SSE_REPLY_END');
+  if (!ack?.conversation_id || !done) throw new Error('豆包直发回复未完整结束，会话状态待核对。');
+  chat.url = `${origin}/chat/${ack.conversation_id}`;
 }
 
 export async function reconnectChat(job: Job, signal: AbortSignal, settings: Settings, adapter: VisionAdapter): Promise<Chat> {

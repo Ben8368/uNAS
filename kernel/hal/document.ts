@@ -1,6 +1,17 @@
 // 仅注入随扩展发布的固定 DOM 操作。选择器、页面条件与流程由已验证的系统驱动提供。
 export function interact(origin: string, action: string, input: any) {
   if (location.origin !== origin || location.href !== input.url) throw new Error('目标页面已改变。');
+  if (action === 'request') {
+    if (origin !== 'https://www.doubao.com' || input.path !== '/chat/completion'
+      || typeof input.body !== 'object' || typeof input.body?.messages?.[0]?.content_block?.[0]?.content?.text_block?.text !== 'string') {
+      throw new Error('豆包请求格式无效。');
+    }
+    return fetch('/chat/completion', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'content-type': 'application/json', 'Agw-Js-Conv': 'str' },
+      body: JSON.stringify(input.body), signal: AbortSignal.timeout(60000),
+    }).then(async response => ({ status: response.status, type: response.headers.get('content-type') || '', text: await response.text() }));
+  }
   function all(root: ParentNode, selector: string) {
     return Array.from(root.querySelectorAll<HTMLElement>(selector)).filter((node) => {
       const box = node.getBoundingClientRect();
