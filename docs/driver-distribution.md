@@ -12,6 +12,14 @@ AutoOAI 在已授权的后台标签页直接打开小红书搜索地址。WebKer
 
 更新对应目录中的 `site-adapter.json` 和应用清单版本，按[应用分发](app-distribution.md)构建 WPK。签名目录由 `apps-stable` 提供。平台代码、受信服务和能力声明见[驱动解析](architecture.md#驱动解析)。
 
+## 跨页面传递图片
+
+应用在每次执行时创建独立的 `ImageClipboard`（`@webos/driver-sdk/image-clipboard`），由工作流选择来源、图片顺序、目标和粘贴时机。来源驱动通过 `readImage` 返回内存图片。应用逐张调用 `copy`，在上传授权和检查点完成后，调用 `paste(数量, 接收函数)` 将整批图片交给目标驱动。交接时即清空该批图片，任务结束时应用调用 `clear()`。任务快照仅保留来源信息。
+
+AutoOAI 选择豆包驱动的 `paste` 模式。内核复核站点授权、后台标签页所有权、文档和输入区状态，向目标编辑器派发一次带图片的粘贴事件。目标驱动确认五张附件全部上传后才允许发送。若网站未接收粘贴、附件不全或状态不明确，暂停核对，禁止自动重试。新增目标驱动在清单中声明 `images.paste.v1` 并提供 `pasteImages` 接口。内核只允许向已启用、获得站点授权且声明该能力的驱动页面粘贴。粘贴事件只代表已派发，应用仍须调用对应驱动的接收确认逻辑。
+
+自动传递使用工作台内存，不读写操作系统剪贴板，也不将图片下载到本地文件。用户主动选择“下载封面”仍可保存文件。
+
 ## 独立搜索驱动
 
 1. 在 uNAS 的 `driver-release` Environment 配置签名私钥 `CORE_DRIVER_SIGNING_PRIVATE_KEY_B64`，格式为 RSA PEM 的 Base64。对应的 RSA SPKI DER 公钥配置为 `CORE_DRIVER_PUBLIC_KEY_B64`。

@@ -69,7 +69,7 @@ async function useChat(chat: Chat, settings: Settings, adapter: VisionAdapter, a
   return result;
 }
 
-export async function openChat(settings: Settings, adapter: VisionAdapter, signal: AbortSignal) {
+export async function openChat(settings: Settings, adapter: VisionAdapter, signal: AbortSignal, transfer: 'upload' | 'paste' = 'upload') {
   const { id, active } = await browserTabs.open({ url: AI_URL, active: false });
   let owned = !active;
   let firstConversation: string;
@@ -103,7 +103,7 @@ export async function openChat(settings: Settings, adapter: VisionAdapter, signa
     await waitFor(async () => {
       const state = await useChat(chat, settings, adapter, 'inspect');
       if (!state.ready) return { timeoutError: new SiteAdapterError('doubao-adapter', state.selectorMissing) };
-      if ('file' in state && !state.file) return { timeoutError: new SiteAdapterError('doubao-adapter', '未识别到豆包上传控件。') };
+      if (transfer === 'upload' && 'file' in state && !state.file) return { timeoutError: new SiteAdapterError('doubao-adapter', '未识别到豆包上传控件。') };
       if (state.count || state.draft?.trim()) throw new Error('豆包新聊天不为空，已保护现有草稿。');
       return { value: true };
     }, Date.now() + 35_000, '豆包输入区', signal);
@@ -147,7 +147,8 @@ function imageInput(chat: Chat, settings: Settings, adapter: VisionAdapter, name
   return { url: chat.url, names, form: { ...chatSettings(settings, adapter), mode, modeLabel: '对话', busySelector } };
 }
 
-export async function prepareChat(chat: Chat, settings: Settings, adapter: VisionAdapter, files: ImageFile[], prompt: string, token: string, signal: AbortSignal) {
+export async function prepareChat(chat: Chat, settings: Settings, adapter: VisionAdapter, files: ImageFile[], prompt: string, token: string, signal: AbortSignal,
+  transfer: 'upload' | 'paste' = 'upload') {
   signal.throwIfAborted();
   const names = files.map(file => file.name);
   prepared.delete(chat);
@@ -155,8 +156,11 @@ export async function prepareChat(chat: Chat, settings: Settings, adapter: Visio
     || !/^LC[A-Za-z0-9]{20}$/.test(token) || !prompt.includes(token) || conversationUrl(chat.url)) {
     throw new Error('需要空白对话、有效核验编号和五张独立图片。');
   }
-  const upload = await useChat(chat, settings, adapter, 'upload', { files });
-  if (!upload.triggered) throw new Error('豆包上传状态不明确。');
+  if (transfer === 'paste') await pasteImages(chat, settings, adapter, files, signal);
+  else {
+    const upload = await useChat(chat, settings, adapter, 'upload', { files });
+    if (!upload.triggered) throw new Error('豆包上传状态不明确。');
+  }
   const target = { tabId: chat.tabId, documentIds: [chat.documentId] };
   const input = imageInput(chat, settings, adapter, names);
   const images = await waitFor<UploadedImage[]>(async () => {
@@ -221,6 +225,15 @@ export async function readChat(chat: Chat, settings: Settings, adapter: VisionAd
   return result;
 }
 
+// 只派发一次粘贴。调用方必须另行确认页面已接收，不能据此确认上传。
+export async function pasteImages(chat: Chat, settings: Settings, adapter: VisionAdapter, files: ImageFile[], signal: AbortSignal) {
+  signal.throwIfAborted();
+  const result = await useChat(chat, settings, adapter, 'paste', { files });
+  if (!result.triggered) throw new Error('豆包粘贴状态不明确。');
+  return result;
+}
+
 export const services = {
+  'images.paste.v1': { pasteImages },
   'ai.vision.v1': { origins: [`${origin}/*`], selectors, AI_URL, conversationUrl, legacyAdapter, openChat, prepareChat, sendChat, reconnectChat, readChat },
 };

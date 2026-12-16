@@ -1,3 +1,4 @@
+import { ImageClipboard } from '@webos/driver-sdk/image-clipboard';
 import { assertCoreReady } from '@kernel/wasm';
 import { getCorePrompt, parseCoreReply } from './core';
 import { getLocationWorkflow, getSiteAdapter } from './application';
@@ -52,7 +53,8 @@ export async function executePlace(job: Job, settings: Settings, save: Checkpoin
   await services.requireSitePermissions();
   const core = await services.assertCoreReady();
   await save({ core });
-  const files: Awaited<ReturnType<TaskServices['readImage']>>[] = [];
+  const clipboard = new ImageClipboard(signal);
+  const transfer = 'paste';
   let opened: Awaited<ReturnType<TaskServices['openChat']>>;
   let chat: Chat;
   let prompt: string;
@@ -70,10 +72,10 @@ export async function executePlace(job: Job, settings: Settings, save: Checkpoin
         }
         case 'read-images':
           await save({ phase: 'images' });
-          for (const [index, cover] of job.sources.entries()) files.push(await services.readImage(cover, index, signal));
+          for (const [index, cover] of job.sources.entries()) clipboard.copy(await services.readImage(cover, index, signal));
           break;
         case 'open-chat':
-          opened = await services.openChat(settings, adapters.vision, signal);
+          opened = await services.openChat(settings, adapters.vision, signal, transfer);
           chat = opened.chat;
           break;
         case 'build-prompt':
@@ -86,7 +88,8 @@ export async function executePlace(job: Job, settings: Settings, save: Checkpoin
           await services.assertCoreReady(core);
           await save({ chat, aiUrl: chat.url, phase: 'uploading' });
           signal.throwIfAborted();
-          await services.prepareChat(chat, settings, adapters.vision, files, prompt, job.token, signal);
+          await clipboard.paste(5, images =>
+            services.prepareChat(chat, settings, adapters.vision, images, prompt, job.token, signal, transfer));
           await save({ phase: 'prepared' });
           break;
         case 'submit':
@@ -109,6 +112,7 @@ export async function executePlace(job: Job, settings: Settings, save: Checkpoin
       }
     }
   } finally {
+    clipboard.clear();
     opened?.stopTracking();
   }
 }

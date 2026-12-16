@@ -44,13 +44,19 @@ const chatPage = `<meta charset="utf-8">
 </div>
 <pre data-message-role="assistant"></pre>
 <script>
-  const file = document.querySelector('input');
+  const editor = document.querySelector('[contenteditable]');
+  document.querySelector('input').onchange = () => localStorage.setItem('fileChanged', '1');
   const reply = document.querySelector('pre');
   const previews = document.querySelector('[data-testid=attachment_area]');
   const token = location.pathname.split('/').at(-1);
   function restore() { reply.textContent = localStorage.getItem('reply-' + token) || ''; }
-  file.onchange = () => {
-    previews.replaceChildren(...Array.from(file.files, (item, index) => {
+  editor.onpaste = event => {
+    event.preventDefault();
+    const files = Array.from(event.clipboardData.files);
+    localStorage.setItem('pastes', String(1 + Number(localStorage.getItem('pastes'))));
+    localStorage.setItem('pastedNames', JSON.stringify(files.map(item => item.name)));
+    if (files.some(item => !item.size || !item.type.startsWith('image/'))) return;
+    previews.replaceChildren(...Array.from(files, (item, index) => {
       const card = document.createElement('div');
       card.dataset.kind = 'image';
       card.setAttribute('aria-label', item.name);
@@ -307,6 +313,11 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     assert.equal(sent.length, 1);
     assert.deepEqual(sent[0].attachments.map(item => item.image.key), [0, 1, 2, 3, 4].map(i => 'remote-' + i));
     assert.equal(await chat.evaluate(() => localStorage.getItem('clicked')), null);
+    assert.equal(await chat.evaluate(() => localStorage.getItem('pastes')), '1');
+    assert.equal(await chat.evaluate(() => localStorage.getItem('fileChanged')), null);
+    assert.deepEqual(await chat.evaluate(() => JSON.parse(localStorage.getItem('pastedNames'))),
+      [1, 2, 3, 4, 5].map(index => 'image_' + index + '.webp'));
+    assert.equal(await sw.evaluate(async () => (await chrome.downloads.search({})).length), 0);
     // 关闭桌面后，独立的后台应继续读取并持久化结果。
     await page.goto('about:blank');
     await chat.evaluate((token) => window.seedReply(token), sent[0].token);

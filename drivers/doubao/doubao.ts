@@ -37,6 +37,16 @@ export async function doubaoPage(action:string, config:any, payload:any={}) {
   const enabled=()=>!!send&&!send.disabled&&send.getAttribute('aria-disabled')!=='true'&&!/disabled/.test(String(send.className));
   const busy=()=>all(root,'[role="progressbar"], [aria-busy="true"], [class*="uploading"], [class*="upload-loading"]').some(visible)||/上传中|正在上传|上传失败/.test(text(root));
   if(action==='inspect')return {ready:true,file:!config.uploadInput||!!root.querySelector(config.uploadInput),count:count(),draft:current(),enabled:enabled(),busy:busy(),url:location.href};
+  if(action==='paste'){
+    if(current().trim()||count()||busy()||payload.files?.length!==5)return {error:'豆包输入区非空、忙碌或图片不足，已停止粘贴'};
+    const transfer=new DataTransfer();
+    for(const item of payload.files){
+      const bytes=Uint8Array.from(atob(item.base64),c=>c.charCodeAt(0));
+      transfer.items.add(new File([bytes],item.name,{type:item.type}));
+    }
+    editor.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,composed:true,clipboardData:transfer}));
+    return {triggered:true};
+  }
   if(action==='upload'){
     if(current().trim()||count())return {error:'豆包输入区已有草稿或附件，不能覆盖'};
     const findInput=()=>{const candidates=all(root,config.uploadInput||'input[type="file"]').filter(e=>!e.disabled&&(!e.accept||/image|\*/i.test(e.accept)));return candidates.find(e=>e.multiple&&root.contains(e))||candidates.find(e=>e.multiple);};
@@ -94,9 +104,15 @@ Object.assign(doubaoPage, { async operation(call,action,config,payload) {
   if (state.missing) return { result:{ready:false,selectorMissing:'未识别到豆包聊天输入区和发送按钮。'} };
   if (action === 'inspect') return { result:{ ...state, ready:true } };
   const perform = async op => {
-    const {result} = await call(op,{ ...input, expected:state, required:5, files:op === 'upload' ? payload.files : undefined, value:payload.prompt });
+    const {result} = await call(op,{ ...input, expected:state, required:5, files:op === 'upload' || op === 'paste' ? payload.files : undefined, value:payload.prompt });
     if (!result?.ok) throw new Error(result?.error || '页面状态不明确，已停止。');
   };
+  if (action === 'paste') {
+    if (state.count || state.busy || state.draft?.trim() || payload.files?.length !== 5)
+      throw new Error('豆包输入区非空、忙碌或图片不足，已停止粘贴。');
+    await perform('paste');
+    return { result:{ triggered:true } };
+  }
   if (action === 'upload') {
     if (!state.file && config.uploadInput) throw new Error('未找到多图上传控件。');
     if (!state.file) { await perform('attach'); await new Promise(r => setTimeout(r,500)); state = await snapshot(); }

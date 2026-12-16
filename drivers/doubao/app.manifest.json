@@ -13,7 +13,8 @@
   "osApi": 1,
   "category": "AI",
   "provides": [
-    "ai.vision.v1"
+    "ai.vision.v1",
+    "images.paste.v1"
   ],
   "service": "service.ts",
   "validator": "validate.ts",
