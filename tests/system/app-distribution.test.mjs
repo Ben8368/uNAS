@@ -56,7 +56,8 @@ test('signed catalog binds the versioned app assets and omits a revoked version'
   await assert.rejects(buildSampleDistribution({ ...options, sequence: 0 }), /sequence/);
 
   const bundles = await buildAppDistribution({ ...options, sequence: 3, revokedManifestDigests: [] });
-  assert.ok(bundles.every(({ entry }) => entry.version === (entry.id === 'location-check' ? '0.0.2' : '0.0.1') && entry.requirements.minimumHostVersion === '0.0.1'));
+  const updated = new Set(['location-check', 'doubao-adapter']);
+  assert.ok(bundles.every(({ entry }) => entry.version === (updated.has(entry.id) ? '0.0.2' : '0.0.1') && entry.requirements.minimumHostVersion === '0.0.1'));
   assert.deepEqual(bundles.map(bundle => bundle.entry.id), ['doubao-adapter', 'fetcher', 'location-check', 'place-list', 'sandbox-sample', 'workspace-settings', 'xhs-adapter']);
   assert.deepEqual(document(await readFile(catalogFile)).workspace,
     { kernelApi: 1, osApi: 1, title: 'uNAS', apps: ['place-list', 'sandbox-sample'],

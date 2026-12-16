@@ -1,0 +1,131 @@
+name: uNAS 定期发布
+
+on:
+  schedule:
+    - cron: '17 19 * * *' # 北京时间次日 03:17
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unas-scheduled-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.24.0'
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+
+  packages:
+    needs: verify
+    strategy:
+      matrix:
+        kind: [app, driver]
+    environment: ${{ matrix.kind }}-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.24.0'
+          package-manager-cache: false
+      - run: npm ci
+      - name: 读取签名目录及撤销记录
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KIND: ${{ matrix.kind }}
+        run: |
+          if [[ "$KIND" == app ]]; then
+            gh release download apps-stable --pattern catalog.json --output baseline.json
+          else
+            gh release download drivers-stable --pattern drivers.json --output baseline.json
+          fi
+      - if: matrix.kind == 'app'
+        run: node scripts/system/build-bundle.mjs app
+        env:
+          CORE_APP_SIGNING_PRIVATE_KEY_B64: ${{ secrets.CORE_APP_SIGNING_PRIVATE_KEY_B64 }}
+          CORE_APP_PUBLIC_KEY_B64: ${{ vars.CORE_APP_PUBLIC_KEY_B64 }}
+          CORE_APP_PREVIOUS_PUBLIC_KEY_B64: ${{ vars.CORE_APP_PREVIOUS_PUBLIC_KEY_B64 }}
+      - if: matrix.kind == 'driver'
+        run: node scripts/system/build-bundle.mjs driver
+        env:
+          CORE_DRIVER_SIGNING_PRIVATE_KEY_B64: ${{ secrets.CORE_DRIVER_SIGNING_PRIVATE_KEY_B64 }}
+          CORE_DRIVER_PUBLIC_KEY_B64: ${{ vars.CORE_DRIVER_PUBLIC_KEY_B64 }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundle-${{ matrix.kind }}
+          path: dist/bundle/
+          if-no-files-found: error
+          overwrite: true
+
+  # system-release 只允许 os-v* 标签。此分支只交回 PAT，不创建第二个 Release。
+  system:
+    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/os-vbundle-')
+    runs-on: ubuntu-latest
+    environment: system-release
+    steps:
+      - name: 核对系统构建标签及来源
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^os-vbundle-([0-9]{4}-[0-9]{2}-[0-9]{2})$ ]]
+          echo "BUNDLE_ISSUED_AT=${BASH_REMATCH[1]}T00:00:00+08:00" >> "$GITHUB_ENV"
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq '.status')"
+          [[ "$status" == ahead || "$status" == identical ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.24.0'
+          package-manager-cache: false
+      - run: npm ci
+      - run: gh release download os-stable --pattern channel.json --output baseline.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: node scripts/system/build-bundle.mjs system
+        env:
+          SYSTEM_SIGNING_PRIVATE_KEY_B64: ${{ secrets.SYSTEM_SIGNING_PRIVATE_KEY_B64 }}
+          SYSTEM_PUBLIC_KEY_B64: ${{ vars.SYSTEM_PUBLIC_KEY_B64 }}
+          SYSTEM_REVOKED_SHA256: ${{ vars.SYSTEM_REVOKED_SHA256 }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundle-system
+          path: dist/bundle/*.pat
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.24.0'
+          package-manager-cache: false
+      - name: 汇总签名包并发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/scheduled-release.mjs

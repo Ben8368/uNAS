@@ -129,6 +129,19 @@ test('无 WebOS、无组装缓存时独立构建与发布，签名覆盖整个 Z
   build(args);
   pack();
   assert.deepEqual(await readFile(path), zip);
+  const dispatch = {
+    GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/tags/v' + version,
+    KERNEL_RELEASE_PATH: join(cwd, 'release.json'),
+  };
+  const record = { ...event.release, target_commitish: env.GITHUB_SHA };
+  await writeFile(dispatch.KERNEL_RELEASE_PATH, JSON.stringify(record));
+  build(args, dispatch);
+  pack();
+  assert.deepEqual(await readFile(path), zip);
+  assert.throws(() => build(args, { ...dispatch, GITHUB_REF: 'refs/heads/main' }), /stable GitHub Release/);
+  assert.throws(() => build(args, { ...dispatch, GITHUB_SHA: 'b'.repeat(40) }), /stable GitHub Release/);
+  await writeFile(dispatch.KERNEL_RELEASE_PATH, JSON.stringify({ ...record, prerelease: true }));
+  assert.throws(() => build(args, dispatch), /stable GitHub Release/);
   event.release.draft = true;
   await writeFile(env.GITHUB_EVENT_PATH, JSON.stringify(event));
   assert.throws(() => build(args), /stable GitHub Release/);

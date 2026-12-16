@@ -56,7 +56,7 @@ export async function buildDriverDistribution({
   return { tag, driver };
 }
 
-function readCatalog(text, publicKey) {
+export function readDriverCatalog(text, publicKey) {
   if (text === undefined) return { sequence: 0, revokedDigests: [] };
   const envelope = JSON.parse(text);
   const body = Buffer.from(envelope.body, 'base64');
@@ -76,8 +76,8 @@ function readCatalog(text, publicKey) {
 
 export function assertDriverCatalogUpdate(previous, next, publicKey) {
   if (next === undefined) throw new Error('The published driver catalog cannot be removed.');
-  const prior = readCatalog(previous, publicKey);
-  const candidate = readCatalog(next, publicKey);
+  const prior = readDriverCatalog(previous, publicKey);
+  const candidate = readDriverCatalog(next, publicKey);
   if (!(candidate.sequence > prior.sequence)) throw new Error('The new driver catalog sequence must exceed the published sequence.');
   if (prior.revokedDigests.some(digest => !candidate.revokedDigests.includes(digest))) {
     throw new Error('The new driver catalog must retain all published revocations. Sign it again.');
@@ -88,7 +88,7 @@ export function assertDriverCatalogUpdate(previous, next, publicKey) {
 }
 
 export async function buildNextDriverDistribution(options, published) {
-  const prior = readCatalog(published, createPublicKey(options.key));
+  const prior = readDriverCatalog(published, createPublicKey(options.key));
   if (!(options.sequence > prior.sequence)) throw new Error('The new driver catalog sequence must exceed the published sequence.');
   const requested = options.revokedDigests ?? [];
   if (!Array.isArray(requested)) throw new Error('A JSON list of revoked driver digests is required.');

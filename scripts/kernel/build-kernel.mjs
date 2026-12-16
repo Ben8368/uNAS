@@ -63,14 +63,17 @@ const keys = {
 };
 if (isRelease) {
   const { GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, BUILD_SIGNING_PRIVATE_KEY_B64 } = process.env;
-  if (GITHUB_EVENT_NAME !== 'release' || !GITHUB_EVENT_PATH) {
-    throw new Error('Release packaging requires the GitHub release.published event.');
+  let release;
+  if (GITHUB_EVENT_NAME === 'release' && GITHUB_EVENT_PATH) {
+    const event = JSON.parse(await readFile(GITHUB_EVENT_PATH, 'utf8'));
+    if (event.action === 'published') release = event.release;
+  } else if (GITHUB_EVENT_NAME === 'workflow_dispatch' && process.env.GITHUB_REF === 'refs/tags/' + releaseTag
+      && process.env.KERNEL_RELEASE_PATH) {
+    const record = JSON.parse(await readFile(process.env.KERNEL_RELEASE_PATH, 'utf8'));
+    if (record.target_commitish === process.env.GITHUB_SHA) release = record;
   }
-  const event = JSON.parse(await readFile(GITHUB_EVENT_PATH, 'utf8'));
-  const release = event.release;
   const releasedAt = Date.parse(release?.published_at);
   if (
-    event.action !== 'published' ||
     release?.draft !== false ||
     release.prerelease !== false ||
     release.tag_name !== releaseTag ||
