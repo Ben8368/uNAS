@@ -128,4 +128,8 @@ jobs:
       - name: 汇总签名包并发布
         env:
           GH_TOKEN: ${{ github.token }}
+          CORE_APP_PUBLIC_KEY_B64: ${{ vars.CORE_APP_PUBLIC_KEY_B64 }}
+          CORE_APP_PREVIOUS_PUBLIC_KEY_B64: ${{ vars.CORE_APP_PREVIOUS_PUBLIC_KEY_B64 }}
+          CORE_DRIVER_PUBLIC_KEY_B64: ${{ vars.CORE_DRIVER_PUBLIC_KEY_B64 }}
+          SYSTEM_PUBLIC_KEY_B64: ${{ vars.SYSTEM_PUBLIC_KEY_B64 }}
         run: node scripts/scheduled-release.mjs

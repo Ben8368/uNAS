@@ -1,8 +1,12 @@
 import { execFileSync } from 'node:child_process';
+import { createPublicKey } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { sha256 } from './system/release-audit.mjs';
+import { readAppCatalog, readAppPublicKey } from './system/build-app-distribution.mjs';
+import { readDriverCatalog } from './system/build-driver-distribution.mjs';
+import { checkChannel } from './system/check-channel.mjs';
 import { compareVersions } from './system/app-compatibility.mjs';
 import { discoverApps } from './system/manifests.mjs';
 
@@ -118,7 +122,10 @@ async function collect(plan) {
 
 function publishAssets(release, names) {
   const tag = release.tag_name;
-  const missing = names.filter(name => !release.assets.some(asset => asset.name === name));
+  const uploaded = new Set(release.assets.filter(asset => asset.state === 'uploaded').map(asset => asset.name));
+  const incomplete = release.assets.filter(asset => names.includes(asset.name) && asset.state !== 'uploaded');
+  for (const asset of incomplete) gh(['release', 'delete-asset', tag, asset.name]);
+  const missing = names.filter(name => !uploaded.has(name));
   if (missing.length) gh(['release', 'upload', tag, ...missing.map(name => 'dist/bundle/' + name)]);
   const current = api('releases/' + release.id);
   for (const name of names) {
@@ -131,6 +138,44 @@ function publishAssets(release, names) {
   if (!current.draft) return current;
   checkFiles(names, current.assets.map(asset => asset.name));
   return api('releases/' + release.id, { draft: false, make_latest: 'false' }, 'PATCH');
+}
+
+function assertCurrentBundlePolicy(names) {
+  if (names.some(name => name.endsWith('.wpk'))) {
+    gh(['release', 'download', 'apps-stable', '--pattern', 'catalog.json', '--output', 'dist/current-app-catalog.json']);
+    const key = readAppPublicKey('CORE_APP_PUBLIC_KEY_B64', process.env.CORE_APP_PUBLIC_KEY_B64);
+    const keys = [key];
+    if (process.env.CORE_APP_PREVIOUS_PUBLIC_KEY_B64)
+      keys.push(readAppPublicKey('CORE_APP_PREVIOUS_PUBLIC_KEY_B64', process.env.CORE_APP_PREVIOUS_PUBLIC_KEY_B64));
+    const catalog = readAppCatalog(readFileSync('dist/current-app-catalog.json', 'utf8'), keys);
+    const available = new Set(catalog.apps.map(entry => entry.manifestSha256));
+    const revoked = new Set(catalog.revokedManifestDigests);
+    for (const name of names.filter(item => item.endsWith('.wpk'))) {
+      const pkg = JSON.parse(readFileSync('dist/bundle/' + name, 'utf8'));
+      const digest = sha256(Buffer.from(pkg.manifestText));
+      if (!available.has(digest) || revoked.has(digest)) throw new Error(name + ' 不符合当前应用目录或已撤销。');
+    }
+  }
+  if (names.some(name => name.startsWith('driver-'))) {
+    gh(['release', 'download', 'drivers-stable', '--pattern', 'drivers.json', '--output', 'dist/current-driver-catalog.json']);
+    const catalog = readDriverCatalog(readFileSync('dist/current-driver-catalog.json', 'utf8'),
+      createPublicKey({ key: Buffer.from(process.env.CORE_DRIVER_PUBLIC_KEY_B64, 'base64'), format: 'der', type: 'spki' }));
+    const name = names.find(item => item.startsWith('driver-'));
+    const digest = sha256(readFileSync('dist/bundle/' + name));
+    if (catalog.driver?.sha256 !== digest || catalog.revokedDigests.includes(digest))
+      throw new Error(name + ' 不符合当前驱动目录或已撤销。');
+  }
+  const patName = names.find(name => name.endsWith('.pat'));
+  if (patName) {
+    gh(['release', 'download', 'os-stable', '--pattern', 'channel.json', '--output', 'dist/current-system-channel.json']);
+    const channel = readFileSync('dist/current-system-channel.json', 'utf8');
+    const key = createPublicKey({ key: Buffer.from(process.env.SYSTEM_PUBLIC_KEY_B64, 'base64'), format: 'der', type: 'spki' });
+    const stable = checkChannel(channel, channel, key);
+    const pat = JSON.parse(readFileSync('dist/bundle/' + patName, 'utf8'));
+    const candidate = JSON.parse(Buffer.from(JSON.parse(pat.channel).body, 'base64'));
+    if (stable.revoked.some(digest => !candidate.revoked.includes(digest)) || stable.revoked.includes(candidate.sha256))
+      throw new Error(patName + ' 不符合当前系统撤销策略。');
+  }
 }
 
 function prepareVersion(version, pkg) {
@@ -160,6 +205,12 @@ async function finishStable(release, names, body) {
   registerKernel(config, current);
   let head = main;
   if (before !== JSON.stringify(config)) head = commit(configPath, config, '登记 WebKernel ' + tag + ' 正式发布', main);
+  const latest = api('releases/latest');
+  const freshHead = api('git/ref/heads/main').object.sha;
+  const freshConfig = JSON.parse(Buffer.from(api('contents/' + configPath + '?ref=' + freshHead).content, 'base64'));
+  registerKernel(freshConfig, current);
+  if (latest.id !== current.id && compareVersions(latest.tag_name.slice(1), tag.slice(1)) >= 0)
+    throw new Error('已有相同或更新的 Latest 内核发布。');
   api('releases/' + release.id, { body, make_latest: 'true' }, 'PATCH');
   await dispatch('pages.yml', 'main', head);
 }
@@ -187,6 +238,7 @@ async function main() {
       (release && (release.tag_name !== tag || release.body !== pending || release.prerelease !== !plan.monthly)))
     throw new Error('目标标签或同日发布已被其他构建占用。');
   const names = await collect(plan);
+  assertCurrentBundlePolicy(names);
   if (!release) {
     if (api('git/matching-refs/tags/' + tag).some(r => r.ref === 'refs/tags/' + tag))
       throw new Error(tag + ' 已存在，禁止移动标签。');

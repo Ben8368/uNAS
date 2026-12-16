@@ -73,9 +73,16 @@ jobs:
           $zip = "WebKernel-v$version.zip"
           $release = gh release view $env:GITHUB_REF_NAME --json assets
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $assets = ($release | ConvertFrom-Json).assets
           $scratch = [System.IO.Directory]::CreateTempSubdirectory('webkernel-').FullName
           foreach ($file in @($zip, "$zip.sig")) {
-            if ($file -notin ($release | ConvertFrom-Json).assets.name) {
+            $asset = $assets | Where-Object name -eq $file | Select-Object -First 1
+            if ($asset -and $asset.state -ne 'uploaded') {
+              gh release delete-asset $env:GITHUB_REF_NAME $file --yes
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              $asset = $null
+            }
+            if (-not $asset) {
               gh release upload $env:GITHUB_REF_NAME "dist/$file"
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }

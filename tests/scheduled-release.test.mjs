@@ -76,7 +76,12 @@ test('使用临时密钥组装可安装的签名包，过滤无关文件，拦�
   const { version } = JSON.parse(await readFile('system/package.json'));
   const pat = 'WebOS-v' + version + '.pat';
   const image = JSON.parse(await readFile(join(dest, pat)));
-  assert.equal(checkChannel(channel, image.channel, publicKey).sha256, sha256(image.payload));
+  const metadata = checkChannel(channel, image.channel, publicKey);
+  assert.equal(metadata.sequence, 2);
+  assert.equal(metadata.sha256, sha256(image.payload));
+  const firstPat = await readFile(join(dest, pat));
+  await buildBundle('system', key, channel, output, dest, now, {});
+  assert.deepEqual(await readFile(join(dest, pat)), firstPat);
   expected.push(pat);
   checkFiles(expected, await readdir(dest));
   assert.throws(() => checkFiles(expected, expected.slice(0, -1)), /不完整/);

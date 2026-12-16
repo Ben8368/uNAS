@@ -38,8 +38,11 @@ export async function buildBundle(kind, key, previous, output, destination, issu
   } else if (kind === 'system') {
     if (!Number.isSafeInteger(issued) || issued > Date.now()) throw new Error('系统签发时间无效。');
     const { version } = JSON.parse(await readFile('system/package.json'));
+    const baseline = JSON.parse(Buffer.from(JSON.parse(previous).body, 'base64'));
+    const sequence = baseline.sequence + 1;
+    if (!Number.isSafeInteger(sequence)) throw new Error('系统通道序号已耗尽。');
     const { pat, channel } = signSystem(await compileSystem(), key, {
-      version, issued, sequence: issued, revoked: JSON.parse(env.SYSTEM_REVOKED_SHA256 || '[]'),
+      version, issued, sequence, revoked: JSON.parse(env.SYSTEM_REVOKED_SHA256 || '[]'),
     });
     checkChannel(previous, channel, active);
     await writeFile(join(destination, 'WebOS-v' + version + '.pat'), pat);
