@@ -41,6 +41,7 @@ test('上传待核对任务只能单独重置，不能批量重试或重置已�
   assert.deepEqual(queue.jobs, [emptyJob('0', '地点0'), jobs[1], jobs[2]]);
 });
 const chat = { tabId: 4, documentId: 'original-document', url: `${origin}/chat/` };
+const receipt = { address: origin + '/chat/fixture', complete: true };
 const core = { coreVersion: '1.0.0', wasmHash: 'f'.repeat(64) };
 const results = Array.from({ length: 5 }, (_, index) => ({ index: index + 1, result: '匹配', confidence: '高', reason: '保留的视觉依据' }));
 const definition = {
@@ -92,7 +93,7 @@ function fixture(overrides = {}) {
     openChat: async () => ({ chat, release: async () => {}, stopTracking: () => {} }),
     getCorePrompt: async (_place, token, expected) => { assert.deepEqual(expected, core); return token; },
     prepareChat: async () => {},
-    sendChat: async () => {},
+    sendChat: async () => receipt,
     reconnectChat: async () => chat,
     readChat: async (_chat, _settings, _adapter, token) => ({ text: `${token}\nEND_${token}`, url: `${origin}/chat/fixture` }),
     parseCoreReply: async (_text, _token, expected) => { assert.deepEqual(expected, core); return results; },
@@ -190,7 +191,7 @@ test('a single background run finishes without a workspace and persists intent b
   const checkpoints = [];
   const services = fixture({
     prepareChat: async () => { checkpoints.push((await store.load()).jobs[0].phase); },
-    sendChat: async () => { checkpoints.push((await store.load()).jobs[0].phase); },
+    sendChat: async () => { checkpoints.push((await store.load()).jobs[0].phase); return receipt; },
     openChat: async () => ({
       chat,
       release: async address => {
@@ -374,4 +375,29 @@ test('无签名驱动依赖的旧工作流无法启动新任务，待办队列�
   await assert.rejects(controller.command({ type: 'start', consent: true }), /更新工作流/);
   assert.deepEqual((await store.load()).jobs, [job]);
   assert.equal((await store.load()).active, null);
+});
+
+test('直发已确认会话但流中断，保留地址并仅按原任务恢复', async () => {
+  const store = stored(migrateLegacy());
+  let sends = 0;
+  const address = origin + '/chat/12345678901234567';
+  const service = fixture({
+    sendChat: async () => { sends++; return { address, complete: false }; },
+    reconnectChat: async job => {
+      assert.equal(job.aiUrl, address);
+      return { ...chat, url: address };
+    },
+    readChat: async (_, settings, adapter, token, url) => ({ text: token + '\nEND_' + token, url }),
+  });
+  const controller = createLocationController(store, async () => {}, service);
+  await controller.command({ type: 'add', places: ['测试地点'] });
+  await controller.command({ type: 'start', consent: true });
+  await controller.kick();
+  const [job] = (await store.load()).jobs;
+  assert.equal(job.aiUrl, address);
+  assert.equal(job.status, 'uncertain');
+  await controller.command({ type: 'recover', id: job.id });
+  await controller.kick();
+  assert.equal((await store.load()).jobs[0].status, 'done');
+  assert.equal(sends, 1);
 });

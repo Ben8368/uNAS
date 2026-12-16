@@ -22,9 +22,10 @@ export async function doubaoPage(action:string, config:any, payload:any={}) {
   const sendCandidates=all(document,config.send).filter(visible);
   let root=config.composer?editor.closest(config.composer):null;
   const send=sendCandidates.find(e=>!e.closest('nav,aside')&&(!root||root.contains(e)));
-  if(!send)return {ready:false,selectorMissing:'未找到豆包发送按钮。'};
+  if(!send&&!(root&&config.uploadInput&&root.querySelector(config.uploadInput)))return {ready:false,selectorMissing:'未找到豆包发送按钮。'};
   if(!root){let p=editor.parentElement;for(let i=0;p&&i<9;i++,p=p.parentElement){if(p.contains(send)){root=p;break;}}}
   if(!root)return {ready:false,selectorMissing:'未识别到豆包聊天输入区和发送按钮。'};
+  if(config.mode&&root.querySelector(config.mode)?.innerText.trim()!==config.modeLabel)return {ready:false,selectorMissing:'请切换到普通对话模式。'};
   const count=()=>{
     if(config.attachments)return all(root,config.attachments).filter(visible).length;
     // Prefer explicit remove controls in the composer. Otherwise count image previews, not icons.
@@ -35,10 +36,10 @@ export async function doubaoPage(action:string, config:any, payload:any={}) {
   const current=()=>editor.value??text(editor);
   const enabled=()=>!!send&&!send.disabled&&send.getAttribute('aria-disabled')!=='true'&&!/disabled/.test(String(send.className));
   const busy=()=>all(root,'[role="progressbar"], [aria-busy="true"], [class*="uploading"], [class*="upload-loading"]').some(visible)||/上传中|正在上传|上传失败/.test(text(root));
-  if(action==='inspect')return {ready:true,count:count(),draft:current(),enabled:enabled(),busy:busy(),url:location.href};
+  if(action==='inspect')return {ready:true,file:!config.uploadInput||!!root.querySelector(config.uploadInput),count:count(),draft:current(),enabled:enabled(),busy:busy(),url:location.href};
   if(action==='upload'){
     if(current().trim()||count())return {error:'豆包输入区已有草稿或附件，不能覆盖'};
-    const findInput=()=>{const candidates=all(document,'input[type="file"]').filter(e=>!e.disabled&&(!e.accept||/image|\*/i.test(e.accept)));return candidates.find(e=>e.multiple&&root.contains(e))||candidates.find(e=>e.multiple);};
+    const findInput=()=>{const candidates=all(root,config.uploadInput||'input[type="file"]').filter(e=>!e.disabled&&(!e.accept||/image|\*/i.test(e.accept)));return candidates.find(e=>e.multiple&&root.contains(e))||candidates.find(e=>e.multiple);};
     let input=findInput();
     if(!input){const attach=all(root,'button,[role="button"]').find(e=>visible(e)&&/上传附件|添加附件|上传图片|添加图片|attach file|upload image/i.test(label(e)));if(attach){attach.click();await new Promise(r=>setTimeout(r,500));input=findInput();}}
     if(payload.expectedPath&&(location.pathname!==payload.expectedPath||current().trim()||count()))return {error:'豆包会话或草稿已变更，未上传'};
@@ -89,6 +90,7 @@ Object.assign(doubaoPage, { async operation(call,action,config,payload) {
   }
   let state = await snapshot();
   if (action === 'reply') return { result:{ text:state.content || state.body, url:state.url, composerText:state.draft } };
+  if (state.missing === 'mode') return { result:{ready:false,selectorMissing:'请切换到普通对话模式。'} };
   if (state.missing) return { result:{ready:false,selectorMissing:'未识别到豆包聊天输入区和发送按钮。'} };
   if (action === 'inspect') return { result:{ ...state, ready:true } };
   const perform = async op => {
@@ -96,6 +98,7 @@ Object.assign(doubaoPage, { async operation(call,action,config,payload) {
     if (!result?.ok) throw new Error(result?.error || '页面状态不明确，已停止。');
   };
   if (action === 'upload') {
+    if (!state.file && config.uploadInput) throw new Error('未找到多图上传控件。');
     if (!state.file) { await perform('attach'); await new Promise(r => setTimeout(r,500)); state = await snapshot(); }
     if (!state.file || payload.files.length !== 5) throw new Error('未发现支持多图的豆包上传控件或附件不足。');
     await perform('upload');

@@ -28,40 +28,41 @@ const searchPage =
   ).join('');
 
 const chatPage = `<meta charset="utf-8">
-<div><textarea></textarea><input type="file" accept="image/*" multiple><button aria-label="发送">发送</button><div id="files"></div></div>
-<p id="sent"></p><pre data-message-role="assistant"></pre>
+<div id="input-engine-container">
+  <div data-testid="chat_input_input"><div contenteditable="true" style="height:40px"></div></div>
+  <input type="file" data-testid="upload-file-input" multiple>
+  <button data-testid="chat_input_action_mode">对话</button>
+  <div data-testid="attachment_area"></div>
+</div>
+<pre data-message-role="assistant"></pre>
 <script>
   const file = document.querySelector('input');
-  const editor = document.querySelector('textarea');
-  const sent = document.querySelector('#sent');
   const reply = document.querySelector('pre');
-  const previews = document.querySelector('#files');
-  let token = location.pathname.split('/').at(-1).replace('fixture-', '');
-  if (token) sent.textContent = token;
+  const previews = document.querySelector('[data-testid=attachment_area]');
+  const token = location.pathname.split('/').at(-1);
   function restore() { reply.textContent = localStorage.getItem('reply-' + token) || ''; }
   file.onchange = () => {
-    previews.replaceChildren(...Array.from(file.files, () => {
-      const remove = document.createElement('button');
-      remove.setAttribute('aria-label', '删除附件');
-      remove.textContent = '附件';
-      return remove;
+    previews.replaceChildren(...Array.from(file.files, (item, index) => {
+      const card = document.createElement('div');
+      card.dataset.kind = 'image';
+      card.setAttribute('aria-label', item.name);
+      card.textContent = item.name;
+      const state = { type: 'image', status: 'Uploading', fileName: item.name, size: item.size,
+        localKey: 'local-' + index, imageWidth: 160, imageHeight: 160 };
+      card.__reactFiber$test = { return: { memoizedProps: { attachmentState: state } } };
+      setTimeout(() => Object.assign(state, { status: 'Normal', fileKey: 'remote-' + index, uploadPercent: 100 }),
+        100 * (5 - index));
+      return card;
     }));
-  };
-  document.querySelector('[aria-label="发送"]').onclick = () => {
-    token = editor.value.match(/LC[a-zA-Z0-9]{20}/)[0];
-    const sends = JSON.parse(localStorage.getItem('sends') || '[]');
-    sends.push({ token, attachments: file.files.length });
-    localStorage.setItem('sends', JSON.stringify(sends));
-    editor.value = '';
-    file.value = '';
-    previews.replaceChildren();
-    sent.textContent = token;
-    history.replaceState({}, '', '/chat/fixture-' + token);
-    restore();
+    const send = document.createElement('button');
+    send.setAttribute('aria-label', '发送');
+    send.textContent = '发送';
+    send.onclick = () => { localStorage.setItem('clicked', '1'); };
+    previews.after(send);
   };
   window.seedReply = task => {
     const images = Array.from({ length: 5 }, (_, i) => ({ index: i + 1, result: '匹配', confidence: '高', reason: '合成核验依据' }));
-    localStorage.setItem('reply-' + task, JSON.stringify({ task, images }) + '\\nEND_' + task);
+    localStorage.setItem('reply-' + token, JSON.stringify({ task, images }) + '\\nEND_' + task);
     restore();
   };
   restore();
@@ -194,6 +195,8 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     latest = 0,
     downloads = 0,
     patchDownloads = 0;
+  const sent = [];
+  const conversationId = '12345678901234567';
   await context.route('https://**/*', async (route) => {
     const url = route.request().url();
     const name = new URL(url).pathname;
@@ -203,6 +206,16 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
       return route.fulfill({ body: photo, contentType: 'image/webp' });
     if (url.startsWith('https://www.xiaohongshu.com/'))
       return route.fulfill({ body: searchPage, contentType: 'text/html' });
+    if (url.startsWith('https://www.doubao.com/') && name === '/chat/completion') {
+      const { messages } = route.request().postDataJSON();
+      const [files, prompt] = messages[0].content_block;
+      const attachments = files.content.attachment_block.attachments;
+      const token = prompt.content.text_block.text.match(/LC[a-zA-Z0-9]{20}/)[0];
+      sent.push({ token, attachments });
+      const ack = JSON.stringify({ ack_client_meta: { conversation_id: conversationId } });
+      return route.fulfill({ contentType: 'text/event-stream',
+        body: 'event: SSE_ACK\ndata: ' + ack + '\n\nevent: SSE_REPLY_END\ndata: {"end_type":1}\n\n' });
+    }
     if (url.startsWith('https://www.doubao.com/'))
       return route.fulfill({ body: chatPage, contentType: 'text/html' });
     if (name.endsWith('channel.json')) return route.fulfill({ body: images[latest].channel });
@@ -269,12 +282,15 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     };
     for (let i = 0; i < 120 && !context.pages().some(isDoubaoPage); i++)
       await page.waitForTimeout(120);
-    const chat = context.pages().find(isDoubaoPage);
-    assert.ok(chat, '必须打开合成会话');
-    await chat.waitForURL(/fixture-/, { timeout: 20000 });
-    const sent = await chat.evaluate(() => JSON.parse(localStorage.getItem('sends')));
+    assert.ok(context.pages().some(isDoubaoPage), '必须打开合成会话');
+    const address = 'https://www.doubao.com/chat/' + conversationId;
+    for (let i = 0; i < 160 && !context.pages().some(p => p.url() === address); i++) await page.waitForTimeout(120);
+    const chat = context.pages().find(p => p.url() === address);
+    assert.ok(chat, '直发后必须按服务端会话地址读取回复');
+    await chat.waitForLoadState();
     assert.equal(sent.length, 1);
-    assert.equal(sent[0].attachments, 5);
+    assert.deepEqual(sent[0].attachments.map(item => item.image.key), [0, 1, 2, 3, 4].map(i => 'remote-' + i));
+    assert.equal(await chat.evaluate(() => localStorage.getItem('clicked')), null);
     // 关闭桌面后，独立的后台应继续读取并持久化结果。
     await page.goto('about:blank');
     await chat.evaluate((token) => window.seedReply(token), sent[0].token);

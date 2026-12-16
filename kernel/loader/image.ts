@@ -13,6 +13,7 @@ export type Module = {
   capabilities?: string[];
   service?: boolean;
   origins?: string[];
+  provides?: string[];
   dependencies?: string[];
 };
 export type System = { desktop: string; services: string; theme: string; modules: Module[] };
@@ -116,6 +117,8 @@ export async function inspect(raw: string, fence?: string) {
             !Array.isArray(m.capabilities) ||
             m.capabilities.some((c) => typeof c !== 'string'))) ||
         (m.service && m.runtime !== 'workflow') ||
+        (m.provides !== undefined &&
+          (m.runtime !== 'site-adapter' || !Array.isArray(m.provides) || m.provides.some(name => typeof name !== 'string'))) ||
         (m.origins &&
           (m.runtime !== 'site-adapter' ||
             !Array.isArray(m.origins) ||

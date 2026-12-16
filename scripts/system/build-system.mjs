@@ -28,6 +28,7 @@ export async function compileSystem() {
         minimumHostVersion,
         legacyBefore,
         origins,
+        provides,
         background,
       }) => ({
         id,
@@ -39,6 +40,7 @@ export async function compileSystem() {
         minimumHostVersion,
         legacyBefore,
         origins,
+        provides,
         service: !!background,
       }),
     );
