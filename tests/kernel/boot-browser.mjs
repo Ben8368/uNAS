@@ -22,6 +22,8 @@ const notes = Array.from({ length: 5 }, (_, index) => ({
 }));
 const searchPage = `<meta charset="utf-8"><body>
 <script>
+  // Chrome 实站会在搜索文档内去掉路径末尾的斜杠，补充结果类型并移除片段。
+  history.replaceState(null, '', '/search_result' + location.search + '&type=51');
   const xhr = new XMLHttpRequest();
   xhr.open('POST', '${endpoint}');
   xhr.onload = () => {

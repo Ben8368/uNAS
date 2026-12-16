@@ -23,7 +23,7 @@ export async function openSearchPage(url: string, endpoint: string) {
   const id = 'search-' + key;
   page.hash = new URLSearchParams({ 'unas-search': key, endpoint }).toString();
   await chrome.scripting.registerContentScripts([{
-    id, matches: [page.origin + page.pathname + '*'], js: ['search-response.js'],
+    id, matches: [page.origin + page.pathname.replace(/\/$/, '') + '*'], js: ['search-response.js'],
     runAt: 'document_start', world: 'MAIN', persistAcrossSessions: false,
   }]);
   let registered = true;

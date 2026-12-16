@@ -11,23 +11,35 @@ export const selectors = {
 };
 export const searchUrl = (place: string) => `${origin}/search_result/?keyword=${encodeURIComponent(place)}&source=web_search_source_normal`;
 
+// 网站在同一文档内切换到综合结果地址，部分浏览器会同时去掉末尾斜杠。
+function searchAddresses(place: string) {
+  const initial = searchUrl(place);
+  const canonical = initial.replace('/search_result/?', '/search_result?');
+  return [initial, canonical, initial + '&type=51', canonical + '&type=51'];
+}
+
+function matchesSearch(raw: string, addresses: string[]) {
+  if (!raw || !URL.canParse(raw)) return false;
+  const url = new URL(raw);
+  url.hash = '';
+  return addresses.includes(url.href);
+}
+
 export async function findCovers(place: string, settings: Settings, signal: AbortSignal, adapter: SearchAdapter) {
   signal.throwIfAborted();
   const card = settings.card === selectors.card ? adapter.card : settings.card;
   const cover = settings.cover === selectors.cover ? adapter.cover : settings.cover;
-  const address = searchUrl(place);
+  const addresses = searchAddresses(place);
   const { openSearchPage, readSearchResponse } = await import('@webos/runtime-sdk/boot');
-  const { id } = await openSearchPage(address, searchEndpoint);
+  const { id } = await openSearchPage(addresses[0], searchEndpoint, addresses);
   try {
     await loadedTab(id, origin, signal);
     const { documentId, result: href } = await executeTopFrame({ tabId: id }, 'ISOLATED', () => location.href, []);
-    const target = new URL(href);
-    if (!documentId || target.origin !== origin || !/^\/search_result\/?$/.test(target.pathname)
-      || target.searchParams.get('keyword') !== place) throw new Error('无法确认小红书搜索任务页面。');
+    if (!documentId || !matchesSearch(href, addresses)) throw new Error('无法确认小红书搜索任务页面。');
     let items: SearchItem[];
     return await waitFor<Cover[]>(async () => {
       const tab = await browserTabs.get(id);
-      if (tab.active || tab.pinned || tab.url !== href || tab.pendingUrl && tab.pendingUrl !== href)
+      if (tab.active || tab.pinned || !matchesSearch(tab.url, addresses) || tab.pendingUrl && tab.pendingUrl !== tab.url)
         throw new Error('搜索任务页面已变化。');
       const { result } = await executeTopFrame({ tabId: id, documentIds: [documentId] }, 'ISOLATED', readSearch, [place, card, cover]);
       if (result.error) throw new Error(result.error);
@@ -44,9 +56,7 @@ export async function findCovers(place: string, settings: Settings, signal: Abor
     // 只关闭仍由任务持有的原搜索页。
     try {
       const tab = await browserTabs.get(id);
-      const url = new URL(tab.pendingUrl ?? tab.url);
-      if (!tab.active && !tab.pinned && url.origin === origin && /^\/search_result\/?$/.test(url.pathname)
-        && url.searchParams.get('keyword') === place) await browserTabs.close(id);
+      if (!tab.active && !tab.pinned && matchesSearch(tab.pendingUrl ?? tab.url, addresses)) await browserTabs.close(id);
     } catch { }
   }
 }

@@ -4,7 +4,7 @@ import { openSearchPage, readSearchResponse, executeTopFrame, executeImageAction
 import { interact } from '../hal/document';
 import type { Image } from '../loader/image';
 
-const searches = new Map<number, { key: string; url: string; endpoint: string; unregister: () => void }>();
+const searches = new Map<number, { key: string; addresses: Set<string>; endpoint: string; unregister: () => void }>();
 function releaseSearch(id: number) {
   searches.get(id)?.unregister();
   searches.delete(id);
@@ -50,13 +50,25 @@ export async function siteCall(image: Image, method: string, args: any[]) {
     if (!current.includes(page.origin + '/*') || !page.searchParams.get('keyword') || page.hash ||
         !/^\/[\w/-]+$/.test(page.pathname) || endpoint.search || endpoint.hash)
       throw new Error('搜索地址无效。');
+    const variants = args[3] ?? [page.href];
+    if (!Array.isArray(variants) || variants.length > 8) throw new Error('搜索地址无效。');
+    const addresses = new Set([page.href]);
+    for (const raw of variants) {
+      const variant = new URL(raw);
+      if (variant.origin !== page.origin || variant.username || variant.password || variant.hash ||
+          variant.pathname.replace(/\/$/, '') !== page.pathname.replace(/\/$/, '') ||
+          variant.searchParams.getAll('keyword').length !== 1 ||
+          variant.searchParams.get('keyword') !== page.searchParams.get('keyword'))
+        throw new Error('搜索地址与任务不符。');
+      addresses.add(variant.href);
+    }
     const { id, active, key, unregister } = await openSearchPage(page.href, endpoint.href);
     if (active) {
       unregister();
       throw new Error('搜索页已被接管。');
     }
     owned.add(id);
-    searches.set(id, { key, url: page.href, endpoint: endpoint.href, unregister });
+    searches.set(id, { key, addresses, endpoint: endpoint.href, unregister });
     return { id };
   }
   if (method === 'tabs.open') {
@@ -82,7 +94,7 @@ export async function siteCall(image: Image, method: string, args: any[]) {
     const current = await authorizedOrigins('images.search.v1');
     const page = await allowed(url, current);
     page.hash = '';
-    if (!job || !owned.has(tabId) || active || pinned || page.href !== job.url || typeof b !== 'string' || !b)
+    if (!job || !owned.has(tabId) || active || pinned || !job.addresses.has(page.href) || typeof b !== 'string' || !b)
       throw new Error('搜索任务页面已变化。');
     await allowed(job.endpoint, current);
     if (!owned.has(tabId) || searches.get(tabId) !== job) throw new Error('搜索页已被接管。');
