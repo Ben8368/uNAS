@@ -9,10 +9,10 @@ on:
       - 'registry/**'
       - 'scripts/system/*release*.mjs'
       - 'scripts/build-pages.mjs'
-      - '.github/workflows/pages.yml'
   workflow_run:
     workflows: [Publish WebKernel, Publish Core Wasm, 发布签名系统镜像, Sign app distribution, Sign driver distribution]
     types: [completed]
+    # zizmor: ignore[dangerous-triggers] -- This deploy only builds from main, requires a successful run from this repository, and checks out main with read-only contents permissions before granting Pages permissions to the deploy job.
 
 permissions:
   contents: read
@@ -41,7 +41,7 @@ jobs:
           SYSTEM_PUBLIC_KEY_B64: ${{ vars.SYSTEM_PUBLIC_KEY_B64 }}
           CORE_APP_PUBLIC_KEY_B64: ${{ vars.CORE_APP_PUBLIC_KEY_B64 }}
           CORE_APP_PREVIOUS_PUBLIC_KEY_B64: ${{ vars.CORE_APP_PREVIOUS_PUBLIC_KEY_B64 }}
-      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: dist/pages
 
@@ -56,4 +56,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
