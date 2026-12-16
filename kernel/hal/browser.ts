@@ -17,6 +17,46 @@ export const browserTabs = {
   close: (id: number) => chrome.tabs.remove(id),
 };
 
+export async function openSearchPage(url: string, endpoint: string) {
+  const page = new URL(url);
+  const key = crypto.randomUUID();
+  const id = 'search-' + key;
+  page.hash = new URLSearchParams({ 'unas-search': key, endpoint }).toString();
+  await chrome.scripting.registerContentScripts([{
+    id, matches: [page.origin + page.pathname + '*'], js: ['search-response.js'],
+    runAt: 'document_start', world: 'MAIN', persistAcrossSessions: false,
+  }]);
+  let registered = true;
+  const unregister = () => {
+    if (!registered) return;
+    registered = false;
+    void chrome.scripting.unregisterContentScripts({ ids: [id] }).catch(() => {});
+  };
+  try {
+    const tab = await browserTabs.open({ url: page.href, active: false });
+    setTimeout(unregister, 45000);
+    return { id: tab.id, active: tab.active, key, unregister };
+  } catch (error) {
+    unregister();
+    throw error;
+  }
+}
+
+export async function readSearchResponse(tabId: number, documentId: string, key: string, href: string) {
+  const { result } = await executeTopFrame({ tabId, documentIds: [documentId] }, 'MAIN', (key, href) => {
+    if (location.href !== href) return { status: 0, text: '' };
+    const slot = Symbol.for(key);
+    const data = window[slot];
+    if (!data?.ready) return null;
+    delete window[slot];
+    const { status, text } = data;
+    if (!Number.isInteger(status) || typeof text !== 'string' || text.length > 2 * 1024 * 1024)
+      return { status: 0, text: '' };
+    return { status, text };
+  }, [key, href]);
+  return result;
+}
+
 export const browserPermissions = {
   has: (permission: chrome.runtime.ManifestPermission) => chrome.permissions.contains({ permissions: [permission] }),
   hasOrigins: (origins: string[]) => chrome.permissions.contains({ origins }),

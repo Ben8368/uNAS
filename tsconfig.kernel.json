@@ -11,6 +11,7 @@
     "kernel/boot/**/*.ts",
     "kernel/background-entry.ts",
     "kernel/runtime/sandbox-page.ts",
-    "kernel/hal/offscreen-page.ts"
+    "kernel/hal/offscreen-page.ts",
+    "kernel/hal/search-response.ts"
   ]
 }

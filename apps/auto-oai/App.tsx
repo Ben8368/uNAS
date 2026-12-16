@@ -11,6 +11,7 @@ export type LocationJob = {
   error: string
   adapterIssue?: Job['adapterIssue']
   siteApplications?: Job['siteApplications']
+  sources?: Job['sources']
   results: { index: number; result: string; confidence: string; reason: string }[]
 }
 
@@ -133,6 +134,13 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
             </div>}
             {job.status === 'uncertain' && <button className="app-tool-button" disabled={busy || !!queue.active}
               onClick={() => void perform(() => host.recover(job.id))}>读取原会话回复</button>}
+            {job.sources?.map((source, index) => <div key={index} className="signed-app-actions">
+              <span>图片 {index + 1} · {source.title || search.title}</span>
+              <button className="app-tool-button" disabled={busy}
+                onClick={() => void perform(() => search.service.openSource(source, false))}>打开笔记</button>
+              <button className="app-tool-button" disabled={busy}
+                onClick={() => void perform(() => search.service.openSource(source, true))}>下载封面</button>
+            </div>)}
             {job.results.map(result => <p key={result.index}>
               图片 {result.index} · {result.result} · {result.confidence} · {result.reason}
             </p>)}
