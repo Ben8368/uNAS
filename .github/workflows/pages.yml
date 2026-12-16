@@ -9,7 +9,6 @@ on:
       - 'registry/**'
       - 'scripts/system/*release*.mjs'
       - 'scripts/build-pages.mjs'
-      - '.github/workflows/pages.yml'
   workflow_run:
     workflows: [Publish WebKernel, Publish Core Wasm, 发布签名系统镜像, Sign app distribution, Sign driver distribution]
     types: [completed]
