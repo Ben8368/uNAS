@@ -148,7 +148,7 @@ function imageInput(chat: Chat, settings: Settings, adapter: VisionAdapter, name
 }
 
 export async function prepareChat(chat: Chat, settings: Settings, adapter: VisionAdapter, files: ImageFile[], prompt: string, token: string, signal: AbortSignal,
-  transfer: 'upload' | 'paste' = 'upload') {
+  paste?: typeof pasteImages) {
   signal.throwIfAborted();
   const names = files.map(file => file.name);
   prepared.delete(chat);
@@ -156,7 +156,7 @@ export async function prepareChat(chat: Chat, settings: Settings, adapter: Visio
     || !/^LC[A-Za-z0-9]{20}$/.test(token) || !prompt.includes(token) || conversationUrl(chat.url)) {
     throw new Error('需要空白对话、有效核验编号和五张独立图片。');
   }
-  if (transfer === 'paste') await pasteImages(chat, settings, adapter, files, signal);
+  if (paste) await paste(chat, settings, adapter, files, signal);
   else {
     const upload = await useChat(chat, settings, adapter, 'upload', { files });
     if (!upload.triggered) throw new Error('豆包上传状态不明确。');

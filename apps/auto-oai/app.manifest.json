@@ -4,7 +4,7 @@
   "description": "AutoOAI 地点核验工作流。请安装小红书和豆包应用完成网站适配。",
   "minimumHostVersion": "0.0.1",
   "runtime": "workflow",
-  "requires": ["images.search.v1", "ai.vision.v1"],
+  "requires": ["images.search.v1", "ai.vision.v1", "images.paste.v1"],
   "dependencies": [
     "xhs-adapter",
     "doubao-adapter"

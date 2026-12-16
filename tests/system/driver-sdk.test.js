@@ -21,6 +21,10 @@ test('驱动按声明依赖和能力唯一解析，拒绝歧义、未实现或�
 test('组装后的驱动只接受本站点的包、来源和选择器', async () => {
   const search = driverFor('location-check', 'images.search.v1');
   const vision = driverFor('location-check', 'ai.vision.v1');
+  const paste = driverFor('location-check', 'images.paste.v1');
+  assert.equal(paste.id, vision.id);
+  assert.equal(typeof paste.service.pasteImages, 'function');
+  assert.throws(() => driverFor('fetcher', 'images.paste.v1'));
   for (const [driver, other, folder] of [[search, vision, 'xhs'], [vision, search, 'doubao']]) {
     const source = await readFile(new URL(`../../drivers/${folder}/site-adapter.json`, import.meta.url), 'utf8');
     const data = JSON.parse(source);
