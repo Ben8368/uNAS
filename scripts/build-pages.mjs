@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -6,7 +5,7 @@ import { assertAppCatalogCurrent, assertAppReleaseAssets } from './system/app-re
 import { readAppCatalog, readAppPublicKey } from './system/build-app-distribution.mjs';
 import { checkChannel } from './system/check-channel.mjs';
 import { sha256 } from './system/release-audit.mjs';
-import { distributionRepository, listReleases } from './system/release-metadata.mjs';
+import { distributionRepository, downloadReleaseAsset, listReleases } from './system/release-metadata.mjs';
 
 const version = '(?:0|[1-9]\\d{0,5})(?:\\.(?:0|[1-9]\\d{0,5})){2}';
 const appTag = new RegExp(`^app-([a-z][a-z0-9-]{0,39})-v(${version})$`);
@@ -140,7 +139,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     drivers: await readFile(new URL('drivers.json', registry)).catch((error) => {
       if (error.code !== 'ENOENT') throw error;
     }),
-    read: (tag, name) => execFileSync('gh', ['release', 'download', tag, '--repo', distributionRepository,
-      '--pattern', name, '--output', '-'], { maxBuffer: 32 * 1024 * 1024, timeout: 60000 }),
+    read: (tag, name) => downloadReleaseAsset(distributionRepository, tag, name),
   });
 }

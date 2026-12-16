@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { assertAppCatalogAvailability, assertAppCatalogCurrent, assertAppReleaseAssets, publishedAppReleases } from "./app-release-health.mjs";
 import { readAppCatalog, readAppPublicKey } from "./build-app-distribution.mjs";
 import { sha256 } from "./release-audit.mjs";
-import { distributionRepository, readStableReleaseByTag } from './release-metadata.mjs';
+import { distributionRepository, downloadReleaseAsset, readStableReleaseByTag } from './release-metadata.mjs';
 
 const day = 24 * 60 * 60 * 1000;
 const hongKongTime = new Intl.DateTimeFormat("sv-SE", {
@@ -19,11 +19,6 @@ const config = JSON.parse(readFileSync(new URL("../../registry/runtime-config.js
 
 const kernelPackage = JSON.parse(readFileSync(new URL("../../kernel/package.json", import.meta.url), "utf8"));
 
-function download(tag, name, options = {}) {
-  return execFileSync('gh', ['release', 'download', tag, '-R', distributionRepository,
-    '--pattern', name, '--output', '-'], { maxBuffer: 32 * 1024 * 1024, timeout: 60_000, ...options });
-}
-
 function requireAssets(release, names) {
   const assets = new Set(release.assets.filter(asset => asset.state === "uploaded" && asset.size > 0).map(asset => asset.name));
   for (const name of names) {
@@ -32,11 +27,11 @@ function requireAssets(release, names) {
 }
 
 function systemModules() {
-  const channel = download('os-stable','channel.json');
+  const channel = downloadReleaseAsset(distributionRepository, 'os-stable', 'channel.json');
   const key = readAppPublicKey('SYSTEM_PUBLIC_KEY_B64',process.env.SYSTEM_PUBLIC_KEY_B64);
   const record = checkChannel(channel,channel,key);
   if (record.kernelApi !== 1 || !/^\d+\.\d+\.\d+$/.test(record.version)) throw new Error('通道版本异常。');
-  const pat = JSON.parse(download('os-v'+record.version,'WebOS-v'+record.version+'.pat'));
+  const pat = JSON.parse(downloadReleaseAsset(distributionRepository, 'os-v'+record.version, 'WebOS-v'+record.version+'.pat'));
   if (pat.channel !== String(channel) || sha256(Buffer.from(pat.payload)) !== record.sha256 || record.revoked.includes(record.sha256)) throw new Error('稳定镜像不匹配或已撤销。');
   if (record.expires-Date.now() <= 7*day) console.log('::warning::系统镜像将在 7 天内过期。');
   return JSON.parse(pat.payload).modules;
@@ -98,7 +93,7 @@ const appKeys = Object.entries({
 }).filter(([, value]) => value).map(([name, value]) => readAppPublicKey(name, value));
 if (!appKeys.length) throw new Error("CORE_APP_PUBLIC_KEY_B64 is required to check the published app catalog.");
 const signedCatalog = getReleases().some(release => release.tag_name === 'apps-stable' && !release.draft)
-  ? download('apps-stable', 'catalog.json')
+  ? downloadReleaseAsset(distributionRepository, 'apps-stable', 'catalog.json')
   : readFileSync(new URL("../../registry/catalog.json", import.meta.url));
 const catalog = readAppCatalog(signedCatalog, appKeys);
 assertAppCatalogCurrent(catalog);
