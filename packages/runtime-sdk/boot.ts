@@ -264,3 +264,7 @@ export function executeTopFrame(target: any, _world: string, func: any, args: an
   );
 }
 export const imageBytes = (url: string) => call('page.image', url);
+
+export function executeImageAction(target: any, action: 'uploads' | 'request', input: any) {
+  return call('page.action', target, action, { ...input, core: pinned });
+}

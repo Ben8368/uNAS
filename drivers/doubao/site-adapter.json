@@ -3,10 +3,10 @@
   "site": "doubao",
   "origin": "https://www.doubao.com",
   "operations": {
-    "editor": "textarea.semi-input-textarea, textarea, [contenteditable='true'][role='textbox'], [contenteditable='true'][data-placeholder]",
+    "editor": "[data-testid='chat_input_input'] [contenteditable='true'], textarea.semi-input-textarea, textarea, [contenteditable='true'][role='textbox'], [contenteditable='true'][data-placeholder]",
     "send": "[data-testid='chat_input_send_button'], [data-testid='send_button'], button[aria-label='发送'], button[title='发送'], [role='button'][aria-label='发送'], button[aria-label='Send']",
-    "composer": "",
-    "attachments": "",
-    "reply": "[data-testid*='assistant'], [data-message-role='assistant'], [data-role='assistant'], [class*='markdown']"
+    "composer": "#input-engine-container",
+    "attachments": "[data-testid='attachment_area'] [data-kind]",
+    "reply": "[data-testid='receive_message'] [data-testid='message_text_content'], [data-testid*='assistant'], [data-message-role='assistant'], [data-role='assistant'], [class*='markdown']"
   }
 }

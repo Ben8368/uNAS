@@ -1,6 +1,6 @@
 import { readLimited, assertCoreReady } from '../loader/core-client';
 import { installedApps } from '../loader/manager';
-import { executeTopFrame } from '../hal/browser';
+import { executeTopFrame, executeImageAction } from '../hal/browser';
 import { interact } from '../hal/document';
 import type { Image } from '../loader/image';
 
@@ -21,7 +21,7 @@ chrome.tabs.onRemoved.addListener((id) => owned.delete(id));
 export async function siteCall(image: Image, method: string, args: any[]) {
   const [a, b, c] = args;
   const { modules } = image.system;
-  async function authorizedOrigins() {
+  async function authorizedOrigins(provides?: string) {
     const state = await installedApps();
     const enabled = (id: string) => {
       const app = state.apps.find((item) => item.entry.id === id);
@@ -35,7 +35,9 @@ export async function siteCall(image: Image, method: string, args: any[]) {
       .filter((m) => m.service && enabled(m.id))
       .flatMap((m) => m.dependencies)
       .filter(enabled)
-      .flatMap((id) => modules.find((m) => m.id === id)?.origins ?? []);
+      .map((id) => modules.find((m) => m.id === id))
+      .filter((m) => !provides || m?.provides?.includes(provides))
+      .flatMap((m) => m?.origins ?? []);
     return origins;
   }
   const origins = await authorizedOrigins();
@@ -98,17 +100,26 @@ export async function siteCall(image: Image, method: string, args: any[]) {
   if (
     method === 'page.action' &&
     a.documentIds?.length === 1 &&
-    ['read', 'attach', 'upload', 'fill', 'send', 'request'].includes(b)
+    ['read', 'attach', 'upload', 'fill', 'send', 'uploads', 'request'].includes(b)
   ) {
     if (b !== 'read') {
       if (!owned.has(tabId) || active || pinned || !c.core?.wasmHash)
         throw new Error('任务标签页的所有权已变化。');
       await assertCoreReady(c.core);
-      await allowed(url, await authorizedOrigins());
+      const vision = b === 'uploads' || b === 'request';
+      const currentOrigins = await authorizedOrigins(vision ? 'ai.vision.v1' : undefined);
+      if (vision && !currentOrigins.includes(origin + '/*')) throw new Error('视觉驱动未授权此站点。');
+      await allowed(url, currentOrigins);
       const tab = await chrome.tabs.get(tabId);
       if (!owned.has(tabId) || tab.active || tab.pinned || tab.url !== url || (tab.pendingUrl && tab.pendingUrl !== url)) throw new Error('任务标签页已变化。');
     }
-    return executeTopFrame({ tabId, documentIds: [a.documentIds[0]] }, 'ISOLATED', interact, [origin, b, c]);
+    const target = { tabId, documentIds: [a.documentIds[0]] };
+    if (b === 'uploads' || b === 'request') {
+      if (c.url !== url) throw new Error('任务标签页已变化。');
+      const { form, names, body, token } = c;
+      return executeImageAction(target, b, { url, form, names, body, token });
+    }
+    return executeTopFrame(target, 'ISOLATED', interact, [origin, b, c]);
   }
   throw new Error('未允许的页面操作。');
 }

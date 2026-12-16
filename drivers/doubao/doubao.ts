@@ -18,25 +18,14 @@ export async function doubaoPage(action:string, config:any, payload:any={}) {
     const result=regions.map(text).filter(t=>t.includes(payload.token));
     return {text:(result.length?result.join('\n'):body).slice(-150000),url:location.href,composerText:first(document,config.editor)?.value||text(first(document,config.editor))};
   }
-  if(action==='request'){
-    if(payload.expectedPath&&location.pathname!==payload.expectedPath)return {error:'豆包会话已切换'};
-    const id=()=>crypto.randomUUID();
-    const existing=location.pathname.match(/^\/chat\/(\d+)\/?$/)?.[1]||'';
-    const body={
-      client_meta:{local_conversation_id:existing?'local_'+Date.now():'local_'+Date.now(),conversation_id:existing,bot_id:'',last_section_id:'',last_message_index:{},local_permissions:[]},
-      messages:[{local_message_id:id(),content_block:[{block_type:10000,content:{text_block:{text:payload.prompt,icon_url:'',icon_url_dark:'',summary:''}},block_id:id(),parent_id:'',meta_info:{},extra_info:{},append_fields:{}}],message_status:0}],
-      option:{send_message_scene:'',create_time_ms:Date.now(),collect_id:'',is_audio:false,answer_with_suggest:false,agent_mode:2,tts_switch:false,need_deep_think:0,click_clear_context:false,from_suggest:false,is_regen:false,is_replace:false,is_from_click_option:false,is_from_click_softlink:false,disable_sse_cache:false,select_text_action:'',is_select_text:false,resend_for_regen:false,scene_type:0,unique_key:id(),start_seq:0,need_create_conversation:!existing,conversation_init_option:{need_ack_conversation:true},conversation_init_ext:{model_item_key:'',reasoning_effort:'',mode_id:'1'},regen_query_id:[]},user_context:[],ext:{agent_mode:'2',use_deep_think:'0',sub_conv_firstmet_type:'',general_task_param:'',collection_id:'',is_finish:'',conversation_init_option:'',commerce_credit_config_enable:''}
-    };
-    return fetch('/chat/completion?aid=497858&device_platform=web&language=zh&real_aid=497858&samantha_web=1&version_code=200800',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json','Agw-Js-Conv':'str'},body:JSON.stringify(body),signal:AbortSignal.timeout(60000)})
-      .then(async response=>({status:response.status,type:response.headers.get('content-type')||'',text:await response.text()}));
-  }
   const editor=first(document,config.editor);if(!editor)return {ready:false,selectorMissing:'未找到豆包输入框。'};
   const sendCandidates=all(document,config.send).filter(visible);
   let root=config.composer?editor.closest(config.composer):null;
   const send=sendCandidates.find(e=>!e.closest('nav,aside')&&(!root||root.contains(e)));
-  if(!send)return {ready:false,selectorMissing:'未找到豆包发送按钮。'};
+  if(!send&&!(root&&config.uploadInput&&root.querySelector(config.uploadInput)))return {ready:false,selectorMissing:'未找到豆包发送按钮。'};
   if(!root){let p=editor.parentElement;for(let i=0;p&&i<9;i++,p=p.parentElement){if(p.contains(send)){root=p;break;}}}
   if(!root)return {ready:false,selectorMissing:'未识别到豆包聊天输入区和发送按钮。'};
+  if(config.mode&&root.querySelector(config.mode)?.innerText.trim()!==config.modeLabel)return {ready:false,selectorMissing:'请切换到普通对话模式。'};
   const count=()=>{
     if(config.attachments)return all(root,config.attachments).filter(visible).length;
     // Prefer explicit remove controls in the composer. Otherwise count image previews, not icons.
@@ -47,10 +36,10 @@ export async function doubaoPage(action:string, config:any, payload:any={}) {
   const current=()=>editor.value??text(editor);
   const enabled=()=>!!send&&!send.disabled&&send.getAttribute('aria-disabled')!=='true'&&!/disabled/.test(String(send.className));
   const busy=()=>all(root,'[role="progressbar"], [aria-busy="true"], [class*="uploading"], [class*="upload-loading"]').some(visible)||/上传中|正在上传|上传失败/.test(text(root));
-  if(action==='inspect')return {ready:true,count:count(),draft:current(),enabled:enabled(),busy:busy(),url:location.href};
+  if(action==='inspect')return {ready:true,file:!config.uploadInput||!!root.querySelector(config.uploadInput),count:count(),draft:current(),enabled:enabled(),busy:busy(),url:location.href};
   if(action==='upload'){
     if(current().trim()||count())return {error:'豆包输入区已有草稿或附件，不能覆盖'};
-    const findInput=()=>{const candidates=all(document,'input[type="file"]').filter(e=>!e.disabled&&(!e.accept||/image|\*/i.test(e.accept)));return candidates.find(e=>e.multiple&&root.contains(e))||candidates.find(e=>e.multiple);};
+    const findInput=()=>{const candidates=all(root,config.uploadInput||'input[type="file"]').filter(e=>!e.disabled&&(!e.accept||/image|\*/i.test(e.accept)));return candidates.find(e=>e.multiple&&root.contains(e))||candidates.find(e=>e.multiple);};
     let input=findInput();
     if(!input){const attach=all(root,'button,[role="button"]').find(e=>visible(e)&&/上传附件|添加附件|上传图片|添加图片|attach file|upload image/i.test(label(e)));if(attach){attach.click();await new Promise(r=>setTimeout(r,500));input=findInput();}}
     if(payload.expectedPath&&(location.pathname!==payload.expectedPath||current().trim()||count()))return {error:'豆包会话或草稿已变更，未上传'};
@@ -90,13 +79,6 @@ Object.assign(doubaoPage, { async operation(call,action,config,payload) {
       busySelector:'[role="progressbar"], [aria-busy="true"], [class*="uploading"], [class*="upload-loading"]',
       busyLabels:['上传中','正在上传','上传失败'] },
   };
-  if(action==='request'){
-    const conversationId=url.pathname.match(/^\/chat\/(\d+)\/?$/)?.[1]||'';
-    const id=()=>crypto.randomUUID();
-    const body={client_meta:{local_conversation_id:'local_'+Date.now(),conversation_id:conversationId,bot_id:'',last_section_id:'',last_message_index:{},local_permissions:[]},messages:[{local_message_id:id(),content_block:[{block_type:10000,content:{text_block:{text:payload.prompt,icon_url:'',icon_url_dark:'',summary:''}},block_id:id(),parent_id:'',meta_info:{},extra_info:{},append_fields:{}}],message_status:0}],option:{send_message_scene:'',create_time_ms:Date.now(),collect_id:'',is_audio:false,answer_with_suggest:false,agent_mode:2,tts_switch:false,need_deep_think:0,click_clear_context:false,from_suggest:false,is_regen:false,is_replace:false,is_from_click_option:false,is_from_click_softlink:false,disable_sse_cache:false,select_text_action:'',is_select_text:false,resend_for_regen:false,scene_type:0,unique_key:id(),start_seq:0,need_create_conversation:!conversationId,conversation_init_option:{need_ack_conversation:true},conversation_init_ext:{model_item_key:'',reasoning_effort:'',mode_id:'1'},regen_query_id:[]},user_context:[],ext:{agent_mode:'2',use_deep_think:'0',sub_conv_firstmet_type:'',general_task_param:'',collection_id:'',is_finish:'',conversation_init_option:'',commerce_credit_config_enable:''}};
-    const {result}=await call('request',{url:url.href,path:'/chat/completion',body});
-    return {result};
-  }
   async function snapshot() {
     const {result} = await call('read',input);
     if (/登录|验证码|安全验证|人机验证|captcha/i.test(JSON.stringify(result.guards[0]))
@@ -108,6 +90,7 @@ Object.assign(doubaoPage, { async operation(call,action,config,payload) {
   }
   let state = await snapshot();
   if (action === 'reply') return { result:{ text:state.content || state.body, url:state.url, composerText:state.draft } };
+  if (state.missing === 'mode') return { result:{ready:false,selectorMissing:'请切换到普通对话模式。'} };
   if (state.missing) return { result:{ready:false,selectorMissing:'未识别到豆包聊天输入区和发送按钮。'} };
   if (action === 'inspect') return { result:{ ...state, ready:true } };
   const perform = async op => {
@@ -115,6 +98,7 @@ Object.assign(doubaoPage, { async operation(call,action,config,payload) {
     if (!result?.ok) throw new Error(result?.error || '页面状态不明确，已停止。');
   };
   if (action === 'upload') {
+    if (!state.file && config.uploadInput) throw new Error('未找到多图上传控件。');
     if (!state.file) { await perform('attach'); await new Promise(r => setTimeout(r,500)); state = await snapshot(); }
     if (!state.file || payload.files.length !== 5) throw new Error('未发现支持多图的豆包上传控件或附件不足。');
     await perform('upload');

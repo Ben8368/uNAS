@@ -96,12 +96,15 @@ export async function executePlace(job: Job, settings: Settings, save: Checkpoin
           await services.assertCoreReady(core);
           await save({ phase: 'sending' });
           signal.throwIfAborted();
-          await services.sendChat(chat, settings, adapters.vision, job.token, prompt);
+          const receipt = await services.sendChat(chat, settings, adapters.vision, job.token, prompt);
+          if (!receipt?.address) throw new Error('豆包会话未确认，请核对发送结果。');
+          await save({ aiUrl: receipt.address });
+          if (!receipt.complete) throw new Error('豆包回复未完整结束，请核对原会话。');
           await save({ phase: 'reply', replyUntil: Date.now() + settings.timeout * 1000 });
           break;
         case 'collect-reply':
           await recoverReply(job, settings, save, signal, services, workflow, adapters.vision);
-          await opened.release(job.aiUrl);
+          await opened.release(job.aiUrl, job.chat);
           return;
       }
     }

@@ -1,15 +1,23 @@
-import { browserTabs, executeTopFrame } from '@kernel/browser';
+import { browserTabs, executeTopFrame, executeImageAction } from '@kernel/browser';
 import { loadedTab, SiteAdapterError, waitFor, type ImageFile } from '@webos/driver-sdk/page';
 import { type Chat, type VisionSelectors as Settings, type VisionAdapter } from '@webos/driver-sdk/contracts';
 import { origin } from './validate';
+import { completionBody, completionResult, type UploadedImage } from './completion';
 import { doubaoPage } from './doubao';
 
+const previous = {
+  editor: "textarea.semi-input-textarea, textarea, [contenteditable='true'][role='textbox'], [contenteditable='true'][data-placeholder]",
+  reply: "[data-testid*='assistant'], [data-message-role='assistant'], [data-role='assistant'], [class*='markdown']",
+  send: "[data-testid='chat_input_send_button'], [data-testid='send_button'], button[aria-label='发送'], button[title='发送'], [role='button'][aria-label='发送'], button[aria-label='Send']",
+  composer: '', attachments: '',
+};
+
 export const selectors = {
-  editor: 'textarea.semi-input-textarea, textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"][data-placeholder]',
-  send: '[data-testid="chat_input_send_button"], [data-testid="send_button"], button[aria-label="发送"], button[title="发送"], [role="button"][aria-label="发送"], button[aria-label="Send"]',
-  composer: '',
-  attachments: '',
-  reply: '[data-testid*="assistant"], [data-message-role="assistant"], [data-role="assistant"], [class*="markdown"]',
+  editor: "[data-testid='chat_input_input'] [contenteditable='true'], " + previous.editor,
+  send: previous.send,
+  composer: '#input-engine-container',
+  attachments: "[data-testid='attachment_area'] [data-kind]",
+  reply: "[data-testid='receive_message'] [data-testid='message_text_content'], " + previous.reply,
 };
 export const AI_URL = `${origin}/chat/`;
 
@@ -24,13 +32,10 @@ export function conversationUrl(value: string): string | undefined {
   }
 }
 
-export const legacyAdapter: VisionAdapter = {
-  id: 'doubao-adapter', origin,
-  editor: 'textarea.semi-input-textarea, textarea, [contenteditable="true"][role="textbox"], [contenteditable="true"][data-placeholder]',
-  send: "[data-testid='chat_input_send_button'], [data-testid='send_button'], button[aria-label='发送'], button[title='发送'], [role='button'][aria-label='发送'], button[aria-label='Send']",
-  composer: '', attachments: '',
-  reply: "[data-testid*='assistant'], [data-message-role='assistant'], [data-role='assistant'], [class*='markdown']",
-};
+export const legacyAdapter: VisionAdapter = { id: 'doubao-adapter', origin, ...selectors };
+const uploadInput = 'input[type="file"][data-testid="upload-file-input"][multiple]';
+const mode = '[data-testid="chat_input_action_mode"]';
+const busySelector = '[role="progressbar"], [aria-busy="true"], [class*="uploading"], [class*="upload-loading"]';
 
 type Job = { aiUrl: string; aiTab?: number; chat?: Chat; token: string };
 
@@ -43,10 +48,14 @@ async function bindChat(tabId: number) {
   return { tabId, documentId, url };
 }
 
-export function chatSettings(settings: Settings, adapter: VisionAdapter) {
+export function chatSettings(settings: Settings, adapter: VisionAdapter = legacyAdapter) {
   const merged = { ...selectors, ...adapter };
+  // 已安装的旧版适配包仍使用空容器和旧的 textarea 选择器。
   for (const key of ['editor', 'send', 'composer', 'attachments', 'reply'] as const) {
-    if (settings[key] !== undefined && settings[key] !== selectors[key]) merged[key] = settings[key];
+    if (adapter[key] === previous[key]) merged[key] = selectors[key];
+    const value = settings[key];
+    if (value === undefined || value === selectors[key] || value.replaceAll('"', "'") === previous[key]) continue;
+    merged[key] = value;
   }
   return merged;
 }
@@ -54,7 +63,7 @@ export function chatSettings(settings: Settings, adapter: VisionAdapter) {
 async function useChat(chat: Chat, settings: Settings, adapter: VisionAdapter, action: string, payload = {}) {
   const expectedPath = action === 'reply' ? undefined : new URL(chat.url).pathname;
   const { result } = await executeTopFrame({ tabId: chat.tabId, documentIds: [chat.documentId] }, 'MAIN', doubaoPage,
-    [action, chatSettings(settings, adapter), { ...payload, expectedPath }]);
+    [action, { ...chatSettings(settings, adapter), uploadInput, mode, modeLabel: '对话' }, { ...payload, expectedPath }]);
   if ('error' in result && result.error) throw new Error(result.error);
   if (action !== 'inspect' && result.selectorMissing) throw new SiteAdapterError('doubao-adapter', result.selectorMissing);
   return result;
@@ -94,17 +103,29 @@ export async function openChat(settings: Settings, adapter: VisionAdapter, signa
     await waitFor(async () => {
       const state = await useChat(chat, settings, adapter, 'inspect');
       if (!state.ready) return { timeoutError: new SiteAdapterError('doubao-adapter', state.selectorMissing) };
+      if ('file' in state && !state.file) return { timeoutError: new SiteAdapterError('doubao-adapter', '未识别到豆包上传控件。') };
       if (state.count || state.draft?.trim()) throw new Error('豆包新聊天不为空，已保护现有草稿。');
       return { value: true };
     }, Date.now() + 35_000, '豆包输入区', signal);
     return {
       chat, stopTracking,
-      async release(address: string) {
-        if (!owned || !conversationUrl(address)) return;
+      async release(address: string, reply?: Chat) {
+        if (!conversationUrl(address)) return;
+        if (reply && reply.tabId !== id && reply.url === address) {
+          try {
+            const current = await bindChat(reply.tabId);
+            const tab = await browserTabs.get(reply.tabId);
+            if (current.documentId === reply.documentId && current.url === address
+              && tab.url === address && !tab.active && !tab.pinned && !tab.pendingUrl) await browserTabs.close(reply.tabId);
+          } catch {
+            // 内核只关闭仍由任务持有的标签页。
+          }
+        }
+        if (!owned) return;
         try {
           const current = await bindChat(id);
           const tab = await browserTabs.get(id);
-          if (owned && current.documentId === chat.documentId && conversationUrl(current.url) === address
+          if (owned && current.documentId === chat.documentId && (conversationUrl(current.url) === address || current.url === chat.url)
             && tab.url === current.url && (!tab.pendingUrl || tab.pendingUrl === tab.url) && !tab.active && !tab.pinned) {
             await browserTabs.close(id);
           }
@@ -119,45 +140,50 @@ export async function openChat(settings: Settings, adapter: VisionAdapter, signa
   }
 }
 
+// 准备记录只在本次执行中有效。恢复任务没有这份记录，只能读取已保存的会话。
+const prepared = new WeakMap<Chat, { token: string; prompt: string; images: UploadedImage[] }>();
+
+function imageInput(chat: Chat, settings: Settings, adapter: VisionAdapter, names: string[]) {
+  return { url: chat.url, names, form: { ...chatSettings(settings, adapter), mode, modeLabel: '对话', busySelector } };
+}
+
 export async function prepareChat(chat: Chat, settings: Settings, adapter: VisionAdapter, files: ImageFile[], prompt: string, token: string, signal: AbortSignal) {
   signal.throwIfAborted();
+  const names = files.map(file => file.name);
+  prepared.delete(chat);
+  if (files.length !== 5 || new Set(names).size !== 5 || files.some(file => !file.base64 || !file.type.startsWith('image/'))
+    || !/^LC[A-Za-z0-9]{20}$/.test(token) || !prompt.includes(token) || conversationUrl(chat.url)) {
+    throw new Error('需要空白对话、有效核验编号和五张独立图片。');
+  }
   const upload = await useChat(chat, settings, adapter, 'upload', { files });
   if (!upload.triggered) throw new Error('豆包上传状态不明确。');
-  let repeats = 0;
-  await waitFor(async () => {
+  const target = { tabId: chat.tabId, documentIds: [chat.documentId] };
+  const input = imageInput(chat, settings, adapter, names);
+  const images = await waitFor<UploadedImage[]>(async () => {
     const state = await useChat(chat, settings, adapter, 'inspect');
     if (state.selectorMissing) return { timeoutError: new SiteAdapterError('doubao-adapter', state.selectorMissing) };
-    if (state.count > 5) throw new Error('豆包检测到超过 5 张附件。');
-    repeats = state.count === 5 && !state.busy ? repeats + 1 : 0;
-    return repeats >= 3 ? { value: true } : { reason: `附件预览 ${state.count ?? 0}/5` };
+    if (state.count > 5 || state.draft?.trim()) throw new Error('豆包附件或草稿发生变化。');
+    if (state.count !== 5 || state.busy || !state.enabled) return { reason: '等待五张图片上传完成' };
+    const { result } = await executeImageAction(target, 'uploads', input);
+    if ('images' in result && result.images?.length === 5) return { value: result.images };
+    return { reason: '等待五张图片的上传结果' };
   }, Date.now() + 90_000, '上传确认', signal);
-  signal.throwIfAborted();
-  const filled = await useChat(chat, settings, adapter, 'fill', { prompt, token });
-  if (!filled.filled) throw new Error('提示词未成功写入。');
-  await waitFor(async () => {
-    const state = await useChat(chat, settings, adapter, 'inspect');
-    if (state.selectorMissing) return { timeoutError: new SiteAdapterError('doubao-adapter', state.selectorMissing) };
-    return state.enabled && state.count === 5 && !state.busy && state.draft?.trim() === prompt.trim()
-      ? { value: true } : { reason: '等待发送按钮、提示词和 5 张附件就绪' };
-  }, Date.now() + 20_000, '发送准备', signal);
+  prepared.set(chat, { token, prompt, images });
 }
 
 export async function sendChat(chat: Chat, settings: Settings, adapter: VisionAdapter, token: string, prompt: string) {
-  const { result } = await executeTopFrame({ tabId: chat.tabId, documentIds: [chat.documentId] }, 'MAIN', doubaoPage,
-    ['request', chatSettings(settings, adapter), { prompt, expectedPath: new URL(chat.url).pathname }]);
-  if (result.status !== 200 || !result.type.includes('text/event-stream')) throw new Error('豆包直发请求失败。');
-  const events = result.text.split(/\r?\n/);
-  const payloads: Array<{ event: string; data: any }> = [];
-  for (let i = 0; i < events.length; i++) {
-    if (!events[i].startsWith('event:')) continue;
-    const event = events[i].slice(6).trim();
-    const data = events[i + 1]?.startsWith('data:') ? events[i + 1].slice(5).trim() : '';
-    try { payloads.push({ event, data: JSON.parse(data) }); } catch { }
-  }
-  const ack = payloads.find(item => item.event === 'SSE_ACK')?.data?.ack_client_meta;
-  const done = payloads.some(item => item.event === 'SSE_REPLY_END');
-  if (!ack?.conversation_id || !done) throw new Error('豆包直发回复未完整结束，会话状态待核对。');
-  chat.url = `${origin}/chat/${ack.conversation_id}`;
+  const record = prepared.get(chat);
+  prepared.delete(chat);
+  if (!record || record.token !== token || record.prompt !== prompt) throw new Error('未确认本次任务的五张图片。');
+  const state = await useChat(chat, settings, adapter, 'inspect');
+  if (state.count !== 5 || state.busy || !state.enabled || state.draft?.trim()) throw new Error('豆包发送前状态已变化。');
+  const input = imageInput(chat, settings, adapter, record.images.map(image => image.name));
+  const { result } = await executeImageAction({ tabId: chat.tabId, documentIds: [chat.documentId] }, 'request',
+    { ...input, token, body: completionBody(record.images, prompt, token) });
+  if (!('status' in result)) throw new Error('豆包未返回发送状态。');
+  const { conversationId, complete } = completionResult(result);
+  if (!conversationId) throw new Error('无法确认豆包新会话。');
+  return { address: origin + '/chat/' + conversationId, complete };
 }
 
 export async function reconnectChat(job: Job, signal: AbortSignal, settings: Settings, adapter: VisionAdapter): Promise<Chat> {

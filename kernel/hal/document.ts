@@ -1,17 +1,6 @@
 // 仅注入随扩展发布的固定 DOM 操作。选择器、页面条件与流程由已验证的系统驱动提供。
 export function interact(origin: string, action: string, input: any) {
   if (location.origin !== origin || location.href !== input.url) throw new Error('目标页面已改变。');
-  if (action === 'request') {
-    if (origin !== 'https://www.doubao.com' || input.path !== '/chat/completion'
-      || typeof input.body !== 'object' || typeof input.body?.messages?.[0]?.content_block?.[0]?.content?.text_block?.text !== 'string') {
-      throw new Error('豆包请求格式无效。');
-    }
-    return fetch('/chat/completion', {
-      method: 'POST', credentials: 'same-origin',
-      headers: { 'content-type': 'application/json', 'Agw-Js-Conv': 'str' },
-      body: JSON.stringify(input.body), signal: AbortSignal.timeout(60000),
-    }).then(async response => ({ status: response.status, type: response.headers.get('content-type') || '', text: await response.text() }));
-  }
   function all(root: ParentNode, selector: string) {
     return Array.from(root.querySelectorAll<HTMLElement>(selector)).filter((node) => {
       const box = node.getBoundingClientRect();
@@ -63,7 +52,7 @@ export function interact(origin: string, action: string, input: any) {
   if (!editor) return { ...snapshot, missing: 'editor' };
   let root = f.composer ? editor.closest(f.composer) : null;
   const button: any = all(document, f.send).find((el) => !el.closest(f.exclude) && (!root || root.contains(el)));
-  if (!button) return { ...snapshot, missing: 'button' };
+  if (!button && !(root && f.uploadInput)) return { ...snapshot, missing: 'button' };
   if (!root) {
     let parent = editor.parentElement;
     for (let i = 0; parent && i < 9; i++, parent = parent.parentElement)
@@ -73,6 +62,7 @@ export function interact(origin: string, action: string, input: any) {
       }
   }
   if (!root) return { ...snapshot, missing: 'form' };
+  if (f.mode && root.querySelector(f.mode)?.innerText.trim() !== f.modeLabel) return { ...snapshot, missing: 'mode' };
   const matches = (value: string, terms: string[]) => terms.some((t) => value.toLowerCase().includes(t));
   const controls = all(root, f.controls);
   const count = f.attachments
@@ -84,13 +74,14 @@ export function interact(origin: string, action: string, input: any) {
       }).length;
   const busy = !!all(root, f.busySelector).length || matches(text(root), f.busyLabels);
   const enabled =
-    !button.disabled &&
+    !!button && !button.disabled &&
     button.getAttribute('aria-disabled') !== 'true' &&
     !String(button.className).includes('disabled');
-  const candidates = Array.from(document.querySelectorAll<HTMLInputElement>('input[type=file]')).filter(
-    (el) => el.multiple && !el.disabled && (!el.accept || /image|\*/i.test(el.accept)),
+  const candidates = Array.from(document.querySelectorAll<HTMLInputElement>(f.uploadInput || 'input[type=file]')).filter(
+    (el) => el.type === 'file' && el.multiple && !el.disabled && (!el.accept || /image|\*/i.test(el.accept)),
   );
   const file = candidates.find((el) => root.contains(el));
+  if (!button && !file) return { ...snapshot, missing: 'button' };
   const state = { ...snapshot, draft, count, busy, enabled, file: !!file };
   if (action === 'read') return state;
   if (
