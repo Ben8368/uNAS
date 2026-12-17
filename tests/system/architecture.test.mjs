@@ -27,7 +27,11 @@ test('新桌面应用无需内核注册，拒绝路径穿越、重复权限和�
 });
 
 test('文本输入能力要求兼容宿主，工作台 SDK 不依赖安装存储', async () => {
-  const meta = JSON.parse(await readFile('apps/place-list/app.manifest.json', 'utf8'));
+  const meta = {
+    id: 'text-input', title: '文本输入', description: '', version: '1.0.0', minimumHostVersion: '0.2.5',
+    schemaVersion: 1, osApi: 1, kernelApi: 1, runtime: 'javascript', hostApiVersion: 3, sdk: 3,
+    capabilities: ['input.text'], controls: ['trim', 'unique'], view: { version: 1, placeholder: '输入文本', rows: 6 },
+  };
   assert.throws(() => validateManifest({ ...meta, sdk: 3, capabilities: [], minimumHostVersion: '0.2.4' }, meta.id));
   assert.doesNotThrow(() => validateManifest({ ...meta, sdk: 2, view: undefined, controls: undefined, capabilities: [], minimumHostVersion: '0.2.4' }, meta.id));
   for (const controls of [['html'], ['trim', 'trim'], 'unique', [null], ['unique', 'trim', 'unique']]) {

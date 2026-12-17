@@ -46,13 +46,45 @@ export function parseCSV(text) {
   if(field||row.length){row.push(field);rows.push(row);}
   return rows;
 }
+// 保留空行和重复项，合并手动输入后再统一预检。
+export function placeColumn(rows: unknown[][]): string[] {
+  const first = rows.findIndex(row => row.some(value => String(value ?? '').trim()));
+  if (first < 0) return rows.map(() => '');
+  const headers = ['地点', '地点名称', '目的地', '地址', 'place', 'location', 'name', 'address'];
+  const col = rows[first].findIndex(value => headers.includes(String(value ?? '').trim().toLowerCase()));
+  return rows.filter((_, index) => col < 0 || index !== first).map(row => String(row[Math.max(0, col)] ?? ''));
+}
+
 export function placesFromRows(rows: unknown[][]): string[] {
-  const clean=rows.filter(r=>r.some(x=>String(x??'').trim()));
-  if(!clean.length)return [];
-  const headers=clean[0].map(v=>String(v??'').trim().toLowerCase());
-  const col=headers.findIndex(h=>['地点','地点名称','目的地','地址','place','location','name','address'].includes(h));
-  const data=col<0?clean:clean.slice(1);
-  return [...new Set(data.map(r=>String(r[col<0?0:col]??'').trim()).filter(Boolean))];
+  return [...new Set(placeColumn(rows).map(place => place.trim()).filter(Boolean))];
+}
+
+export function placeLines(text: string) {
+  if (!text) return [];
+  const lines = text.split(/\r\n?|\n/);
+  if (lines.at(-1) === '') lines.pop();
+  return lines;
+}
+
+export function precheckPlaces(lines: string[], jobs: { place: string }[]) {
+  const existing = new Set(jobs.map(job => job.place));
+  const seen = new Set<string>();
+  const fresh: string[] = [];
+  const examples: string[] = [];
+  let blank = 0, duplicate = 0, tooLong = 0, queued = 0;
+  for (const line of lines) {
+    const place = line.trim();
+    if (!place) { blank++; continue; }
+    if (seen.has(place)) { duplicate++; continue; }
+    seen.add(place);
+    const characters = place.length > 300 ? Array.from(place) : undefined;
+    if (characters && characters.length > 300) {
+      tooLong++;
+      if (examples.length < 8) examples.push(characters.slice(0, 30).join('') + '…');
+    } else if (existing.has(place)) queued++;
+    else fresh.push(place);
+  }
+  return { nonempty: lines.length - blank, blank, duplicate, tooLong, examples, queued, fresh };
 }
 export const makeJobs = places => places.map(place=>({id:crypto.randomUUID(),place,status:'pending',phase:'',sources:[],results:[],error:'',token:'',aiUrl:'',aiTab:null}));
 export const statuses = {pending:'待处理',running:'处理中',done:'已完成',failed:'待修复',uncertain:'需核对发送状态',review:'需核对上传',historical:'历史暂存结果'};
