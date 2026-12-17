@@ -1,9 +1,9 @@
 import { LineIcon } from '@webos/ui/LineIcon'
-import { observeApps } from '@webos/runtime-sdk/client'
+import { observeApps, openImageResult } from '@webos/runtime-sdk/client'
 import { sources, filters, pastes, generators, generationDriver, originalSource } from './src/drivers'
 import { locationHost } from './src/host'
 import { useEffect, useRef, useState } from 'react'
-import type { GenerationSelection, Job, Selection } from './src/state'
+import { canRecoverGeneration, type GenerationSelection, type Job, type Selection } from './src/state'
 
 const pages = [['物料准备', 'folder'], ['成品生产', 'package']] as const
 type LocationJob = Job
@@ -41,6 +41,7 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
   const [enabled, setEnabled] = useState<string[]>([])
   const [source, setSource] = useState('')
   const [filter, setFilter] = useState('')
+  const selectedFilter = useRef('')
   const [paste, setPaste] = useState('')
   const [generation, setGeneration] = useState<GenerationSelection>()
   const [extra, setExtra] = useState('')
@@ -55,9 +56,16 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
       .map(app => app.entry.id) ?? []
     setEnabled(available)
     setSource(value => available.includes(value) ? value : '')
-    setFilter(value => available.includes(value) ? value : '')
-    setPaste(value => available.includes(value) ? value : '')
-    setGeneration(value => value && available.includes(value.driver) ? value : undefined)
+    const filterAvailable = available.includes(selectedFilter.current)
+    if (!filterAvailable) {
+      selectedFilter.current = ''
+      setFilter('')
+    }
+    setPaste(value => filterAvailable && available.includes(value) ? value : '')
+    setGeneration(value => {
+      if (!value || !available.includes(value.driver)) return undefined
+      return !filterAvailable && value.inputs === 'matched-high' ? { ...value, inputs: 'all' } : value
+    })
     setConsent(false)
   }), [])
 
@@ -167,6 +175,7 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
               <label>AI 筛选
                 <select value={filter} disabled={locked} onChange={event => {
                   const id = event.target.value
+                  selectedFilter.current = id
                   setFilter(id); setConsent(false)
                   setPaste(pastes.some(item => item.id === id) ? id : '')
                   if (!id && generation?.inputs === 'matched-high') setGeneration(value => value && ({ ...value, inputs: 'all' }))
@@ -251,8 +260,7 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
                   </div>}
                   {job.status === 'uncertain' && <button className="app-tool-button" disabled={busy || !!queue.active}
                     onClick={() => void perform(() => host.recover(job))}>读取原会话回复</button>}
-                  {job.status === 'generation-review' && (job.generations?.some(item => item.stage === 'waiting' && item.remoteId)
-                    || job.generations?.every(item => item.stage === 'done')) &&
+                  {job.status === 'generation-review' && canRecoverGeneration(job) &&
                     <button className="app-tool-button" disabled={busy || !!queue.active}
                       onClick={() => void perform(() => host.recoverGeneration(job))}>查询已提交的生图任务</button>}
                   {job.sources?.map((source, index) => <div key={index} className="signed-app-actions">
@@ -268,7 +276,8 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
                   {job.generations?.map(item => <div key={item.index}>图片 {item.index} 生图 · {
                     ({ planned: '待提交', uploading: '上传中', submitting: '提交待核对', waiting: '生成中', done: '完成' })[item.stage]}
                     {item.remoteId && <span> · {item.remoteId}</span>}
-                    {item.images?.map((url, index) => <a key={url} href={url} target="_blank" rel="noreferrer"> 成品 {index + 1}</a>)}
+                    {item.images?.map((url, index) => <button key={index} className="app-tool-button"
+                      onClick={() => void perform(() => openImageResult(url))}>打开成品 {index + 1}</button>)}
                   </div>)}
                 </details>
               </li>
@@ -283,10 +292,10 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
               {job.error && <p role="alert">{job.error}</p>}
               {job.generations.map(item => <div key={item.index}>
                 图片 {item.index} · {({ planned: '待提交', uploading: '上传中', submitting: '提交待核对', waiting: '生成中', done: '完成' })[item.stage]}
-                {item.images?.map((url, index) => <a key={url} href={url} target="_blank" rel="noreferrer"> 成品 {index + 1}</a>)}
+                {item.images?.map((url, index) => <button key={index} className="app-tool-button"
+                  onClick={() => void perform(() => openImageResult(url))}>打开成品 {index + 1}</button>)}
               </div>)}
-              {job.status === 'generation-review' && (job.generations.some(item => item.stage === 'waiting' && item.remoteId)
-                || job.generations.every(item => item.stage === 'done')) &&
+              {job.status === 'generation-review' && canRecoverGeneration(job) &&
                 <button className="app-tool-button" disabled={busy || !!queue?.active}
                   onClick={() => void perform(() => host.recoverGeneration(job))}>查询已提交任务</button>}
             </details>

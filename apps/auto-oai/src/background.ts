@@ -8,7 +8,7 @@ export function createBackground(context: BackgroundContext) {
   return {
     commands: new Set(['read', 'start', 'pause', 'recover', 'recover-generation', 'add', 'retry', 'reset-upload', 'settings']),
     async command(command: Command): Promise<{ queue: QueueView }> {
-      const { appArtifacts, ...queue } = await controller.command(command);
+      const { appArtifacts, generationArtifacts, ...queue } = await controller.command(command);
       return { queue };
     },
     kick: controller.kick,

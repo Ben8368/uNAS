@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { browserPermissions } from '@kernel/browser';
 import { startBrowserDownload } from '@kernel/downloads';
-import { taskClient } from '@webos/runtime-sdk/client';
+import { openImageResult, taskClient } from '@webos/runtime-sdk/client';
 import { pastedImages, referenceImages } from './src/reference-images';
 import { appId } from './src/definition';
 import type { Command, ImageJob, Reference, Settings } from './src/types';
@@ -28,6 +28,10 @@ export default function CreativeImage() {
     return response;
   }
   async function refresh() { const response = await send({ type: 'read' }); setJobs(response?.jobs ?? []); }
+  async function download(url: string) {
+    try { await startBrowserDownload(url); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }
   useEffect(() => {
     const update = () => { void refresh().catch(e => setError(e.message)); };
     update();
@@ -95,8 +99,8 @@ export default function CreativeImage() {
       {job.stage === 'paused' && job.remoteId && <button onClick={() => void send({ type: 'recover', id: job.id })
         .then(refresh).catch(e => setError(e.message))}>恢复查询</button>}
       {job.images?.map((url, i) => <span key={i}>
-        <a href={url} target="_blank" rel="noreferrer">成品 {i + 1}</a>
-        <button onClick={() => void startBrowserDownload(url).catch(e => setError(e.message))}>下载</button>
+        <button onClick={() => void openImageResult(url).catch(e => setError(e.message))}>打开成品 {i + 1}</button>
+        <button onClick={() => void download(url)}>下载</button>
       </span>)}
     </section>)}
   </main>;

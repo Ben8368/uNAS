@@ -1,7 +1,7 @@
 const directDownloadExtensions = new Set([
   '3gp', 'aac', 'avi', 'flac', 'flv', 'gif', 'jpeg', 'jpg', 'm4a', 'm4v', 'mkv', 'mov', 'mp3', 'mp4',
   '7z', 'apk', 'bin', 'csv', 'deb', 'dmg', 'doc', 'docx', 'exe', 'gz', 'iso', 'msi', 'mpeg', 'mpg',
-  'oga', 'ogg', 'ogv', 'opus', 'pdf', 'pkg', 'rar', 'rpm', 'tar', 'ts', 'txt', 'wav', 'webm', 'webp',
+  'oga', 'ogg', 'ogv', 'opus', 'pdf', 'pkg', 'png', 'rar', 'rpm', 'tar', 'ts', 'txt', 'wav', 'webm', 'webp',
   'wmv', 'xls', 'xlsx', 'zip',
 ])
 

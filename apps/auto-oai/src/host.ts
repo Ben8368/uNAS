@@ -47,8 +47,10 @@ export const locationHost: LocationHost = {
     await command({ type: 'recover', id })
   },
   async recoverGeneration(job) {
-    const driver = generationDriver(job.selection.generation.driver)
-    await requestOrigins(driver.service.origins)
+    if (!job.generations?.every(item => item.stage === 'done')) {
+      const driver = generationDriver(job.selection.generation.driver)
+      await requestOrigins(driver.service.origins)
+    }
     await command({ type: 'recover-generation', id: job.id })
   },
   async exportResults(format) {

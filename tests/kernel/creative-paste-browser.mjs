@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { uploadReference, submitImage, readImageTask } from '../../drivers/tec-creative/client.ts';
 
 test('Chromium 原生剪贴板和本地文件进入生图参考图队列', { timeout: 60000 }, async t => {
+  const resultUrl = 'https://example.com/result.png';
   const bundle = await build({
     stdin: { contents: `import {createRoot} from 'react-dom/client';
       import App from './apps/creative-image/App';
@@ -14,14 +15,15 @@ test('Chromium 原生剪贴板和本地文件进入生图参考图队列', { tim
     bundle: true, write: false, format: 'iife', platform: 'browser', jsx: 'automatic',
     define: { 'process.env.NODE_ENV': '"production"' },
     plugins: [{ name: 'test-host', setup(plugin) {
-      plugin.onResolve({ filter: /^(@kernel\/browser|@kernel\/downloads|@webos\/runtime-sdk\/client)$/ }, args =>
+      plugin.onResolve({ filter: /^(@kernel\/browser|@webos\/runtime-sdk\/client)$/ }, args =>
         ({ path: args.path, namespace: 'test-host' }));
       plugin.onLoad({ filter: /.*/, namespace: 'test-host' }, args => ({ loader: 'js', contents:
         args.path === '@kernel/browser' ? `export const browserPermissions = { requestOrigins: async () => true };` :
-        args.path === '@kernel/downloads' ? `export const startBrowserDownload = async () => {};` :
-        `export const taskClient = () => ({ subscribe: () => () => {}, send: async command => {
+        `export const openImageResult = async url => { globalThis.openedResult = url; };
+        export const taskClient = () => ({ subscribe: () => () => {}, send: async command => {
           if (command.type === 'start') (globalThis.submitted ??= []).push(command);
-          return command.type === 'read' ? { jobs: [] } : { ok: true };
+          return command.type === 'read' ? { jobs: [{ id: 'result', settings: { imagePrompt: '测试成品' },
+            stage: 'done', images: [${JSON.stringify(resultUrl)}] }] } : { ok: true };
         } });` }));
     } }],
   });
@@ -37,6 +39,9 @@ test('Chromium 原生剪贴板和本地文件进入生图参考图队列', { tim
     headless: process.env.CREATIVE_HEADED !== '1' });
   t.after(() => browser.close());
   const context = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] });
+  await context.addInitScript(() => {
+    (globalThis.chrome ??= {}).downloads = { download: async options => { globalThis.downloadOptions = options; return 1; } };
+  });
   const page = await context.newPage();
   await page.goto(`http://127.0.0.1:${server.address().port}`);
   const frame = page.frameLocator('iframe');
@@ -49,6 +54,11 @@ test('Chromium 原生剪贴板和本地文件进入生图参考图队列', { tim
   await frame.getByRole('checkbox').check();
   await frame.getByRole('button', { name: '生成图片' }).click();
   const app = page.frames().find(item => item.url().endsWith('/app'));
+  await frame.getByRole('button', { name: '下载', exact: true }).click();
+  assert.deepEqual(await app.evaluate(() => globalThis.downloadOptions),
+    { url: resultUrl, conflictAction: 'uniquify', saveAs: false });
+  await frame.getByRole('button', { name: '打开成品 1' }).click();
+  assert.equal(await app.evaluate(() => globalThis.openedResult), resultUrl);
   await app.waitForFunction(() => globalThis.submitted?.length === 1);
   await page.evaluate(async bytes => {
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': new Blob([Uint8Array.from(bytes)], { type: 'image/png' }) })]);

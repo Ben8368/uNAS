@@ -15,7 +15,8 @@
       "upload-chunk": "/api/chunk_upload/upload",
       "upload-complete": "/api/chunk_upload/complete",
       "submit": "/api/ai/workflow/task",
-      "status": "/api/ai/workflow/task"
+      "status": "/api/ai/workflow/task",
+      "profile": "/api/profile"
     }
   },
   "hostApiVersion": 5,

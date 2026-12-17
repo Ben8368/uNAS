@@ -29,8 +29,9 @@ function validImageNetwork(network: NonNullable<Module['network']>, origins?: st
       && (new RegExp(network.modulePattern), true)
       && /^[a-zA-Z_$][\w$]{0,40}$/.test(network.clientExport)
       && /^\/[a-zA-Z0-9_/-]{0,80}$/.test(network.clientBasePath) && !network.clientBasePath.endsWith('/')
-      && Object.keys(network.routes).length === 5
-      && ['upload-init', 'upload-chunk', 'upload-complete', 'submit', 'status'].every(key =>
+      && Object.keys(network.routes).length === (Object.hasOwn(network.routes, 'profile') ? 6 : 5)
+      && ['upload-init', 'upload-chunk', 'upload-complete', 'submit', 'status',
+        ...(Object.hasOwn(network.routes, 'profile') ? ['profile'] : [])].every(key =>
         /^\/[a-zA-Z0-9_/-]{1,200}$/.test(network.routes[key]) && !network.routes[key].includes('//')
           && network.routes[key].startsWith(network.clientBasePath + '/'));
   } catch { return false; }

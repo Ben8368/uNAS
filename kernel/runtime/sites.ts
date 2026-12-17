@@ -54,7 +54,7 @@ export async function siteCall(image: Image, method: string, args: any[]) {
     await assertCoreReady(b.core);
     const page = await allowed(driver.network.page, current);
     if (!driver.origins?.includes(page.origin + '/*')) throw new Error('生图驱动站点未授权。');
-    return imageNetworkRequest(driver.network, b.operation, b.payload);
+    return imageNetworkRequest(driver.network, b.operation, b.payload, b.account);
   }
   if (method === 'sites.has')
     return (

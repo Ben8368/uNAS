@@ -7,8 +7,11 @@ import { defaults, emptyJob, migrateLegacy } from '../../apps/auto-oai/src/state
 import { readLocationDefinition } from '../../apps/auto-oai/src/definition.ts';
 import { exportCSV } from '../../apps/auto-oai/src/workflow-data.ts';
 import { SiteAdapterError } from '../../packages/driver-sdk/page.ts';
+import { generationDriver } from '../../apps/auto-oai/src/drivers.ts';
 
 const selection = { source: 'xhs-adapter', filter: 'doubao-adapter', extra: '' };
+const generation = { driver: 'tec-creative', settings: {
+  model: 'gpt-image-2', aspectRatio: '1:1', imageCount: '1', imagePrompt: '生成' } };
 const origin = 'https://www.doubao.com';
 test('只读历史只导出完成的结果，不传播队列、授权或会话信息', () => {
   const job = { id: 'task1', place: '杭州', token: 'private', aiUrl: 'private', application: { version: '1.1.0' },
@@ -428,4 +431,94 @@ test('直发已确认会话但流中断，保留地址并仅按原任务恢复',
   await controller.kick();
   assert.equal((await store.load()).jobs[0].status, 'done');
   assert.equal(sends, 1);
+});
+
+test('暂停后保存原生图提交回执，旧版清理队列后仍可只读查询', { timeout: 5000 }, async t => {
+  const generator = generationDriver(generation.driver).service;
+  const driverArtifact = { entry: { id: generation.driver, version: '1.0.0', manifestSha256: 'd'.repeat(64) } };
+  const store = stored({ ...migrateLegacy(), jobs: [emptyJob('one', '地点')] });
+  let inFlight;
+  let returnReceipt;
+  const submitting = new Promise(resolve => { inFlight = resolve; });
+  const receiptReady = new Promise(resolve => { returnReceipt = resolve; });
+  t.mock.method(generator, 'readAccount', async () => '42');
+  const upload = t.mock.method(generator, 'uploadReference', async (_file, _signal, checkpoint, account) => {
+    assert.equal(account, '42');
+    await checkpoint();
+    return 'https://example.com/reference.png';
+  });
+  const submit = t.mock.method(generator, 'submitImage', async (_settings, signal, before, saveId, account) => {
+    assert.equal(account, '42');
+    await before();
+    inFlight();
+    await receiptReady;
+    assert.equal(signal.aborted, true);
+    await saveId('original-task');
+  });
+  const query = t.mock.method(generator, 'readImageTask', async (id, _signal, account) => {
+    assert.equal(account, '42');
+    assert.equal(id, 'original-task');
+    return { state: 'success', images: ['https://example.com/result.png'] };
+  });
+  const base = fixture();
+  const controller = createLocationController(store, async () => {}, {
+    ...base,
+    getSiteAdapter: (driver, pinned) => base.getSiteAdapter(driver, pinned ?? (driver.id === generation.driver ? driverArtifact : undefined)),
+    readImage: async () => ({ name: 'test.png', type: 'image/png', base64: 'AA==' }),
+  });
+  await controller.command({ type: 'start', consent: true, selection: { source: selection.source, extra: '', generation } });
+  await submitting;
+  await controller.command({ type: 'pause' });
+  returnReceipt();
+  await controller.kick();
+  const paused = await store.load();
+  assert.equal(paused.active, null);
+  assert.equal(paused.jobs[0].status, 'generation-review');
+  assert.equal(paused.jobs[0].generations[0].remoteId, 'original-task');
+  assert.equal(query.mock.callCount(), 0);
+  await store.save({ ...paused, appArtifacts: [] });
+  await controller.command({ type: 'recover-generation', id: 'one' });
+  await controller.kick();
+  const recovered = await store.load();
+  assert.equal(recovered.jobs[0].generations[0].stage, 'done');
+  assert.equal(query.mock.callCount(), 1);
+  assert.equal(submit.mock.callCount(), 1);
+  assert.equal(upload.mock.callCount(), 1);
+});
+
+test('全部成品已保存时，恢复只补写完成状态并重试暂存结果', async () => {
+  const job = { ...emptyJob('one', '地点'), status: 'generation-review', phase: 'generation-complete',
+    generations: [{ index: 1, stage: 'done', images: ['https://example.com/result.png'] }] };
+  let fail = true;
+  const store = stored({ ...migrateLegacy(), jobs: [job] }, next => {
+    if (fail && next.jobs[0].status === 'done') throw new Error('写入失败');
+  });
+  const controller = createLocationController(store, async () => {}, fixture({
+    getLocationWorkflow: async () => assert.fail('无需加载驱动'),
+  }));
+  await controller.command({ type: 'recover-generation', id: job.id });
+  await controller.kick();
+  assert.equal((await store.load()).jobs[0].status, 'generation-review');
+  fail = false;
+  await controller.command({ type: 'read' });
+  const [saved] = (await store.load()).jobs;
+  assert.equal(saved.status, 'done');
+  assert.deepEqual(saved.generations, job.generations);
+});
+
+test('原会话恢复只保存鉴定结果，即使原任务选择了生图', async () => {
+  const job = { ...emptyJob('one', '地点'), status: 'uncertain', phase: 'reply', chat, core,
+    token: 'LC01234567890123456789', selection: { ...selection, generation } };
+  const vision = { entry: { id: 'doubao-adapter', version: '1.0.0', manifestSha256: 'c'.repeat(64) } };
+  job.siteApplications = [vision.entry];
+  const store = stored({ ...migrateLegacy(), jobs: [job], appArtifacts: [vision] });
+  const controller = createLocationController(store, async () => {}, fixture({
+    readImage: async () => assert.fail('读取回复不进入生图'),
+  }));
+  await controller.command({ type: 'recover', id: job.id });
+  await controller.kick();
+  const [saved] = (await store.load()).jobs;
+  assert.equal(saved.status, 'done');
+  assert.deepEqual(saved.results, results);
+  assert.equal(saved.generations, undefined);
 });

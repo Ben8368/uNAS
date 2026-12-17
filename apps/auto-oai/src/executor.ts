@@ -7,7 +7,7 @@ import * as sites from './sites';
 import type { Chat, Job, Settings } from './state';
 import type { VisionAdapter, SearchAdapter } from '@webos/driver-sdk/contracts';
 import { originalFilter, resolveSelection, type filterDriver, type sourceDriver } from './drivers';
-import { generateImages, generationInputs, generationImage, imageHash } from './generation';
+import { generateImages, generationInputs, generationImage, imageHash, type SaveGenerationReceipt } from './generation';
 import type { ImageFile } from '@webos/driver-sdk/page';
 
 export const taskServices = { ...sites, assertCoreReady, getCorePrompt, parseCoreReply, getLocationWorkflow, getSiteAdapter };
@@ -18,7 +18,8 @@ export type TaskServices = typeof taskServices & Partial<Pick<Search['service'],
 type Checkpoint = (patch: Partial<Job>) => Promise<void>;
 type Workflow = Awaited<ReturnType<typeof getLocationWorkflow>>;
 
-export async function recoverReply(job: Job, settings: Settings, save: Checkpoint, signal: AbortSignal, services: TaskServices, workflow?: Workflow, adapter?: VisionAdapter) {
+export async function recoverReply(job: Job, settings: Settings, save: Checkpoint, signal: AbortSignal, services: TaskServices,
+  workflow?: Workflow, adapter?: VisionAdapter, continueGeneration = false) {
   const vision = originalFilter(job);
   adapter ??= vision.service.legacyAdapter;
   const { reconnectChat, readChat, conversationUrl } = { ...vision.service, ...services };
@@ -54,12 +55,13 @@ export async function recoverReply(job: Job, settings: Settings, save: Checkpoin
     const parsed = await services.parseCoreReply(raw, job.token, core);
     return parsed ? { value: parsed } : { reason: '等待符合格式的稳定回复' };
   }, job.replyUntil, `${vision.title}回复`, signal);
-  await save({ ...(job.selection?.generation ? { status: 'running' as const, phase: 'generation-check' }
+  await save({ ...(continueGeneration ? { status: 'running' as const, phase: 'generation-check' }
     : { status: 'done' as const, phase: '' }), results, error: '', errorCode: undefined });
 }
 
 export async function executePlace(job: Job, settings: Settings, save: Checkpoint, signal: AbortSignal, services: TaskServices, workflow: Workflow,
-  adapters: { images: SearchAdapter; imagesArtifact?: Artifact; vision?: VisionAdapter; visionArtifact?: Artifact; pasteArtifact?: Artifact; generationArtifact?: Artifact }) {
+  adapters: { images: SearchAdapter; imagesArtifact?: Artifact; vision?: VisionAdapter; visionArtifact?: Artifact; pasteArtifact?: Artifact; generationArtifact?: Artifact },
+  saveReceipt: SaveGenerationReceipt) {
   const { search, vision, paste, generation, origins } = resolveSelection(job.selection);
   const { findCovers, readImage } = { ...search.service, ...services };
   const target = vision && { ...vision.service, ...services };
@@ -138,14 +140,14 @@ export async function executePlace(job: Job, settings: Settings, save: Checkpoin
           await save({ phase: 'reply', replyUntil: Date.now() + settings.timeout * 1000 });
           break;
         case 'collect-reply':
-          await recoverReply(job, settings, save, signal, services, workflow, adapters.vision);
+          await recoverReply(job, settings, save, signal, services, workflow, adapters.vision, Boolean(generation));
           await opened.release(job.aiUrl, job.chat);
           if (generation) await generateImages(job, generationInputs(job), save, signal, services, workflow, generation,
-            adapters.generationArtifact, generationImages, adapters.imagesArtifact);
+            adapters.generationArtifact, saveReceipt, generationImages, adapters.imagesArtifact);
           return;
         case 'generate':
           await generateImages(job, generationInputs(job), save, signal, services, workflow, generation,
-            adapters.generationArtifact, generationImages, adapters.imagesArtifact);
+            adapters.generationArtifact, saveReceipt, generationImages, adapters.imagesArtifact);
           return;
       }
     }

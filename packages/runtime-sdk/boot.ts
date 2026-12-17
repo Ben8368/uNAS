@@ -273,5 +273,5 @@ export function executeImageAction(target: any, action: 'uploads' | 'request', i
   return call('page.action', target, action, { ...input, core: pinned });
 }
 
-export const requestImageNetwork = (driver: string, operation: string, payload: unknown) =>
-  call('image-network.request', driver, { operation, payload, core: pinned });
+export const requestImageNetwork = (driver: string, operation: string, payload: unknown, account?: string) =>
+  call('image-network.request', driver, { operation, payload, account, core: pinned });

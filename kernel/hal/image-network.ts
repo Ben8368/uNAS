@@ -2,9 +2,12 @@ import { executeTopFrame } from './browser';
 
 // 网络路由来自签名系统镜像的驱动清单。
 export type NetworkConfig = { page: string; modulePattern: string; clientExport: string; clientBasePath: string; routes: Record<string, string> };
-export async function imageNetworkRequest(config: NetworkConfig, operation: string, payload: any) {
+export async function imageNetworkRequest(config: NetworkConfig, operation: string, payload: any, account?: string) {
   const routes = config.routes;
   if (!Object.hasOwn(routes, operation)) throw new Error('未知生图操作。');
+  if (!Object.hasOwn(routes, 'profile') || (operation !== 'profile'
+    && (typeof account !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(account))))
+    throw new Error('缺少原任务的网站账号，无法安全继续。');
   let path = routes[operation];
   if (operation === 'status') {
     if (!/^[\w-]{1,128}$/.test(payload?.id ?? '')) throw new Error('任务编号无效。');
@@ -51,7 +54,7 @@ export async function imageNetworkRequest(config: NetworkConfig, operation: stri
     }
     if (current.status !== 'complete' || current.url !== address || current.active || current.pinned
       || current.pendingUrl && current.pendingUrl !== address) throw new Error('生图页面未就绪或登录已失效。');
-    const { result: reply } = await executeTopFrame({ tabId: tab.id }, 'MAIN', async (address, path, operation, payload, modulePattern, clientExport) => {
+    const { result: reply } = await executeTopFrame({ tabId: tab.id }, 'MAIN', async (address, path, operation, payload, modulePattern, clientExport, profilePath, account) => {
       if (location.href !== address) throw new Error('生图页面已变化。');
       const modules = performance.getEntriesByType('resource').map(entry => new URL(entry.name))
         .filter(url => url.origin === location.origin && new RegExp(modulePattern).test(url.pathname));
@@ -60,6 +63,13 @@ export async function imageNetworkRequest(config: NetworkConfig, operation: stri
       const client = (await import(moduleUrl))[clientExport];
       if (!client || typeof client.get !== 'function' || typeof client.post !== 'function')
         throw new Error('网站 HTTP 客户端已变化。');
+      const profile = await client.get(profilePath).catch(() => null);
+      const id = profile?.data?.id;
+      const identity = (typeof id === 'string' || Number.isSafeInteger(id)) ? String(id) : '';
+      if (profile?.code !== 0 || !/^[A-Za-z0-9_-]{1,128}$/.test(identity) || identity === '0')
+        throw new Error('未确认登录的网站账号。');
+      if (operation === 'profile') return { code: 0, data: { id: identity } };
+      if (identity !== account) throw new Error('网站账号已切换，请使用原账号。');
       let data = payload;
       if (operation === 'upload-chunk') {
         const bytes = Uint8Array.from(atob(payload.base64), c => c.charCodeAt(0));
@@ -77,7 +87,8 @@ export async function imageNetworkRequest(config: NetworkConfig, operation: stri
       } catch {
         throw new Error('网站请求失败，请检查登录状态和任务记录。');
       }
-    }, [address, path.slice(config.clientBasePath.length), operation, operation === 'status' ? undefined : payload, config.modulePattern, config.clientExport]);
+    }, [address, path.slice(config.clientBasePath.length), operation, operation === 'status' ? null : payload ?? null, config.modulePattern, config.clientExport,
+      routes.profile.slice(config.clientBasePath.length), account ?? null]);
     const result = reply;
     if (typeof result?.code !== 'number') throw new Error('网站响应格式异常。');
     return result;

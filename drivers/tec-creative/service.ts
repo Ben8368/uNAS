@@ -8,7 +8,7 @@ const modelOptions: ImageGenerationModel[] = models.map((id, index) => ({ id, ti
   ratios: id.startsWith('nano-banana') ? [...ratios, '21:9'] : ratios,
   counts: id.startsWith('nano-banana') ? ['1'] : ['1', '2', '3'] }));
 
-const request: TecRequest = async (operation, payload, signal) => {
+const requestFor = (account: string): TecRequest => async (operation, payload, signal) => {
   signal.throwIfAborted();
   if (operation === 'upload-chunk') {
     const form = payload as FormData;
@@ -20,18 +20,26 @@ const request: TecRequest = async (operation, payload, signal) => {
   signal.throwIfAborted();
   // 请求发出后即使取消，也必须让调用方保存已返回的任务编号。
   const { requestImageNetwork } = await import('@webos/runtime-sdk/boot');
-  return requestImageNetwork('tec-creative', operation, payload);
+  return requestImageNetwork('tec-creative', operation, payload, account);
 };
+
+async function readAccount(): Promise<string> {
+  const { requestImageNetwork } = await import('@webos/runtime-sdk/boot');
+  const reply = await requestImageNetwork('tec-creative', 'profile', null);
+  if (reply?.code !== 0 || typeof reply.data?.id !== 'string') throw new Error('未确认登录的网站账号。');
+  return reply.data.id;
+}
 
 export const services = {
   'images.generate.v1': {
     origins: [origin + '/*'],
     models: modelOptions,
-    uploadReference: (file: File, signal: AbortSignal, checkpoint: () => Promise<void>) =>
-      uploadReference(file, request, signal, checkpoint),
+    readAccount,
+    uploadReference: (file: File, signal: AbortSignal, checkpoint: () => Promise<void>, account: string) =>
+      uploadReference(file, requestFor(account), signal, checkpoint),
     submitImage: (settings: Parameters<typeof submitImage>[0], signal: AbortSignal,
-      beforeSubmit: () => Promise<void>, saveId: (id: string) => Promise<void>) =>
-      submitImage(settings, request, signal, beforeSubmit, saveId),
-    readImageTask: (id: string, signal: AbortSignal) => readImageTask(id, request, signal),
+      beforeSubmit: () => Promise<void>, saveId: (id: string) => Promise<void>, account: string) =>
+      submitImage(settings, requestFor(account), signal, beforeSubmit, saveId),
+    readImageTask: (id: string, signal: AbortSignal, account: string) => readImageTask(id, requestFor(account), signal),
   },
 };

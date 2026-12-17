@@ -6,6 +6,7 @@ import type { getLocationWorkflow } from './application';
 import { generationDriver, resolveSelection } from './drivers';
 
 type Save = (patch: Partial<Job>) => Promise<void>;
+export type SaveGenerationReceipt = (index: number, submissionId: string, remoteId: string) => Promise<void>;
 type Workflow = Awaited<ReturnType<typeof getLocationWorkflow>>;
 type Generator = ReturnType<typeof generationDriver>;
 
@@ -46,10 +47,12 @@ async function authorize(job: Job, services: TaskServices, workflow: Workflow, d
 
 // 应用决定输入图片；生图阶段只处理指定图片并核对摘要。
 export async function generateImages(job: Job, indices: number[], save: Save, signal: AbortSignal, services: TaskServices,
-  workflow: Workflow, driver: Generator, artifact: Artifact, supplied?: ImageFile[], sourceArtifact?: Artifact) {
+  workflow: Workflow, driver: Generator, artifact: Artifact, saveReceipt: SaveGenerationReceipt,
+  supplied?: ImageFile[], sourceArtifact?: Artifact) {
   const selection = job.selection?.generation;
   await save({ phase: 'generation-check' });
   if (!selection || !job.imageHashes || job.imageHashes.length !== job.sources.length) throw new Error('缺少已鉴定图片的摘要。');
+  if (!job.generationAccount) throw new Error('缺少原任务的网站账号，请在网站核对任务。');
   await authorize(job, services, workflow, driver, artifact);
   if (new Set(indices).size !== indices.length || indices.some(index => !Number.isInteger(index) || index < 0 || index >= job.sources.length))
     throw new Error('生图输入图片编号无效。');
@@ -74,15 +77,19 @@ export async function generateImages(job: Job, indices: number[], save: Save, si
     const url = await driver.service.uploadReference(file, signal, async () => {
       await authorize(job, services, workflow, driver, artifact);
       await update({ stage: 'uploading' }, 'generation-uploading');
-    });
+    }, job.generationAccount);
+    const submissionId = crypto.randomUUID();
     await driver.service.submitImage({ ...selection.settings, mode: 'image_to_image', refImages: [url] }, signal, async () => {
       await authorize(job, services, workflow, driver, artifact);
-      await update({ stage: 'submitting' }, 'generation-submitting');
-    }, async remoteId => { await update({ stage: 'waiting', remoteId }, 'generation-waiting'); });
+      await update({ stage: 'submitting', submissionId }, 'generation-submitting');
+    }, async remoteId => {
+      await saveReceipt(index + 1, submissionId, remoteId);
+      generations[position] = { ...generations[position], stage: 'waiting', remoteId };
+    }, job.generationAccount);
     for (;;) {
       signal.throwIfAborted();
       await authorize(job, services, workflow, driver, artifact);
-      const result = await driver.service.readImageTask(generations[position].remoteId, signal);
+      const result = await driver.service.readImageTask(generations[position].remoteId, signal, job.generationAccount);
       if (result.state === 'failed') throw new Error(`图片 ${index + 1} 生成失败，请核对网站记录。`);
       if (result.state === 'success') { await update({ stage: 'done', images: result.images }, 'generation-complete'); break; }
       await new Promise(resolve => setTimeout(resolve, 5000));
@@ -109,12 +116,13 @@ export async function recoverGenerations(job: Job, save: Save, signal: AbortSign
     return;
   }
   if (!generations.some(item => item.stage === 'waiting' && item.remoteId)) throw new Error('没有可查询的生图编号。');
+  if (!job.generationAccount) throw new Error('缺少原任务的网站账号，请在网站核对任务。');
   for (const item of generations) {
     if (item.stage !== 'waiting' || !item.remoteId) continue;
     for (;;) {
       signal.throwIfAborted();
       await authorize(job, services, workflow, driver, artifact);
-      const result = await driver.service.readImageTask(item.remoteId, signal);
+      const result = await driver.service.readImageTask(item.remoteId, signal, job.generationAccount);
       if (result.state === 'success') { item.stage = 'done'; item.images = result.images; await save({ generations }); break; }
       if (result.state === 'failed') throw new Error('网站报告生成失败，请核对原任务。');
       await new Promise(resolve => setTimeout(resolve, 5000));

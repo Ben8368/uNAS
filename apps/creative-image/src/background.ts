@@ -29,12 +29,13 @@ export function createBackground(context: BackgroundContext) {
     if (!job) throw new Error('任务不存在。');
     Object.assign(job, value);
   });
-  async function process(signal: AbortSignal) {
+  async function process(signal: AbortSignal, progress: () => void) {
     await context.schedule(true);
     try {
       for (const job of (await store.load()).jobs.filter(j => ['uploading', 'submitting', 'waiting'].includes(j.stage))) {
         try {
           signal.throwIfAborted();
+          if (!job.account) throw new Error('缺少原任务的网站账号，请在网站核对任务。');
           await authorize(job);
           let urls: string[] = [];
           if (job.stage === 'uploading') {
@@ -47,12 +48,13 @@ export function createBackground(context: BackgroundContext) {
               const file = new File([bytes], ref.name, { type: ref.type });
               urls.push(await driver.service.uploadReference(file, signal, async () => {
                 await patch(job.id, { stage: 'uploading' });
-              }));
+              }, job.account));
+              progress();
             }
             await authorize(job);
             await driver.service.submitImage({ ...job.settings, refImages: urls }, signal,
               () => patch(job.id, { stage: 'submitting' }),
-              remoteId => patch(job.id, { stage: 'waiting', remoteId }));
+              remoteId => patch(job.id, { stage: 'waiting', remoteId }), job.account);
           } else if (job.stage === 'submitting') {
             throw new Error('提交结果不明确，请先在网站核对，系统不会自动重发。');
           }
@@ -61,7 +63,8 @@ export function createBackground(context: BackgroundContext) {
           for (;;) {
             signal.throwIfAborted();
             await authorize(current);
-            const result = await driver.service.readImageTask(current.remoteId, signal);
+            const result = await driver.service.readImageTask(current.remoteId, signal, job.account);
+            progress();
             if (result.state === 'success') { await patch(job.id, { stage: 'done', images: result.images }); break; }
             if (result.state === 'failed') { await patch(job.id, { stage: 'failed', error: '网站生成失败。' }); break; }
             await new Promise(resolve => setTimeout(resolve, 5000));
@@ -89,10 +92,11 @@ export function createBackground(context: BackgroundContext) {
         if (command.settings.mode === 'image_to_image' ? !command.references.length : command.references.length !== 0)
           throw new Error('参考图数量与模式不符。');
         const auth = await authorize();
+        const account = await driver.service.readAccount();
         const id = crypto.randomUUID();
         await runtime.update(state => {
           if (state.jobs.some(j => ['uploading', 'submitting', 'waiting'].includes(j.stage))) throw new Error('已有生图任务运行中。');
-          state.jobs.push({ id, settings: command.settings, stage: 'uploading', ...auth });
+          state.jobs.push({ id, settings: command.settings, stage: 'uploading', account, ...auth });
         });
         pending.set(id, command.references);
         runtime.resume();
@@ -100,6 +104,7 @@ export function createBackground(context: BackgroundContext) {
         await runtime.update(state => {
           const job = state.jobs.find(j => j.id === command.id);
           if (!job || job.stage !== 'paused' || !job.remoteId) throw new Error('只有已确认网站编号的任务可以恢复查询。');
+          if (!job.account) throw new Error('缺少原任务的网站账号，请在网站核对任务。');
           job.stage = 'waiting'; job.error = undefined;
         });
         runtime.resume();

@@ -6,6 +6,7 @@ export type Settings = Omit<ImageSettings, 'refImages'>;
 export type ImageJob = {
   id: string; settings: Settings; stage: 'uploading' | 'submitting' | 'waiting' | 'done' | 'paused' | 'failed';
   remoteId?: string; images?: string[]; error?: string; workflow: Artifact; driver: Artifact; core: CoreIdentity;
+  account?: string;
 };
 export type Command = { type: 'read' } | { type: 'start'; settings: Settings; references: Reference[]; consent: boolean }
   | { type: 'recover'; id: string };
