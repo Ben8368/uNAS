@@ -5,7 +5,9 @@ import { PlatformError } from '@kernel/errors';
 import { executePlace, recoverReply, taskServices, type TaskServices } from './executor';
 import { emptyJob, interruptedStatus, normalizeSettings, recordTaskEvent, type Selection, type Command, type Job, type Queue, type Run } from './state';
 import { type QueueStore } from './store';
-import { originalFilter, resolveSelection } from './drivers';
+import { generationDriver, originalFilter, resolveSelection, sourceDriver } from './drivers';
+import { validateGenerationSettings } from '@webos/driver-sdk/creative-image';
+import { generateImages, generationInputs, recoverGenerations } from './generation';
 import { SiteAdapterError } from '@webos/driver-sdk/page';
 
 const paused = () => new PlatformError('TASK_PAUSED', '用户已暂停核验。');
@@ -20,7 +22,7 @@ export function createLocationController(store: QueueStore, schedule: (active: b
   const { serialize, update, kick } = runtime;
 
   function saveQueue(queue: Queue) {
-    const retained = new Set(queue.jobs.filter(job => job.status === 'running' || job.status === 'uncertain')
+    const retained = new Set(queue.jobs.filter(job => ['running', 'uncertain', 'generation-review'].includes(job.status))
       .flatMap(job => [job.application?.manifestSha256, ...(job.siteApplications ?? []).map(app => app.manifestSha256)]).filter(Boolean));
     if (queue.appArtifacts) queue.appArtifacts = queue.appArtifacts.filter(bundle => retained.has(bundle.entry.manifestSha256));
     return store.save(queue).catch(cause => {
@@ -37,12 +39,17 @@ export function createLocationController(store: QueueStore, schedule: (active: b
   }
 
   async function authorizeSelection(selection: Selection) {
-    const { search, vision, origins } = resolveSelection(selection);
+    const { search, vision, paste, generation, origins } = resolveSelection(selection);
+    if (generation) validateGenerationSettings(selection.generation.settings, generation.service.models);
+    if (selection.generation?.inputs && (!['all', 'matched-high'].includes(selection.generation.inputs)
+      || selection.generation.inputs === 'matched-high' && !vision)) throw new Error('生图输入策略无效。');
     const workflow = await services.getLocationWorkflow();
     await services.requireSitePermissions(origins);
     const images = await services.getSiteAdapter(search);
     const chat = vision && await services.getSiteAdapter(vision);
-    return { workflow, images, chat };
+    const handoff = paste && await services.getSiteAdapter(paste);
+    const output = generation && await services.getSiteAdapter(generation);
+    return { workflow, images, chat, handoff, output };
   }
 
   async function processRun(signal: AbortSignal, progress: () => void) {
@@ -68,7 +75,8 @@ export function createLocationController(store: QueueStore, schedule: (active: b
       signal.throwIfAborted();
 
       const interrupted = queue.jobs.find(job => job.status === 'running');
-      const job = interrupted ?? queue.jobs.find(job => run.recoveryId ? job.id === run.recoveryId && job.status === 'uncertain' : job.status === 'pending');
+      const job = interrupted ?? queue.jobs.find(job => run.recoveryId ? job.id === run.recoveryId &&
+        (run.generationRecovery ? job.status === 'generation-review' : job.status === 'uncertain') : job.status === 'pending');
       if (!job) {
         await update(state => {
           if (state.active?.id === run.id) {
@@ -112,7 +120,42 @@ export function createLocationController(store: QueueStore, schedule: (active: b
       }
 
       try {
-        if (interrupted || run.recoveryId) {
+          if (run.generationRecovery || ((run.recoveryId || interrupted) && job.selection?.generation)) {
+          const findArtifact = (id: string) => {
+            const identity = job.siteApplications?.find(app => app.id === id);
+            const artifact = identity && queue.appArtifacts?.find(bundle => bundle.entry.id === id
+              && bundle.entry.version === identity.version && bundle.entry.manifestSha256 === identity.manifestSha256);
+            if (!artifact) throw new Error('缺少原任务固定的驱动包。');
+            return artifact;
+          };
+          const identity = job.application;
+          const pinned = identity && queue.appArtifacts?.find(bundle => bundle.entry.id === identity.id
+            && bundle.entry.version === identity.version && bundle.entry.manifestSha256 === identity.manifestSha256);
+          if (!pinned) throw new Error('缺少原任务的签名应用包。');
+          const workflow = await services.getLocationWorkflow(pinned);
+          const generator = generationDriver(job.selection.generation.driver);
+          const artifact = findArtifact(generator.id);
+          if (run.generationRecovery) {
+            await checkpoint({ status: 'running' });
+            await recoverGenerations(job, checkpoint, signal, services, workflow, generator, artifact);
+            await update(state => { if (state.active?.id === run.id) { state.active = null; state.nextAt = 0; } });
+          } else if (interrupted?.phase.startsWith('generation-')) {
+            if (!job.generations?.some(item => item.stage === 'waiting' && item.remoteId))
+              throw new Error('生图提交状态不明确且没有确认编号，请在网站核对，系统不会重发。');
+            await recoverGenerations(job, checkpoint, signal, services, workflow, generator, artifact);
+            await update(state => { if (state.active?.id === run.id) { state.active = null; state.nextAt = 0; } });
+          } else if (job.selection?.filter) {
+            if (!interrupted) await checkpoint({ status: 'running', phase: 'reply', replyUntil: Date.now() + 60_000, error: '' });
+            const vision = originalFilter(job);
+            const adapter = (await services.getSiteAdapter(vision, findArtifact(vision.id))).adapter;
+            await recoverReply(job, queue.settings, checkpoint, signal, services, workflow, adapter);
+            const source = sourceDriver(job.selection.source);
+            await generateImages(job, generationInputs(job), checkpoint, signal, services, workflow, generator, artifact,
+              undefined, findArtifact(source.id));
+          } else {
+            throw new Error('生图任务已中断；只有已确认网站编号的任务可以恢复查询。');
+          }
+        } else if (interrupted || run.recoveryId) {
           if (!interrupted) await checkpoint({ status: 'running', phase: 'reply', replyUntil: Date.now() + 60_000,
             error: '', errorCode: undefined, adapterIssue: undefined });
           let workflow;
@@ -134,16 +177,17 @@ export function createLocationController(store: QueueStore, schedule: (active: b
           await checkpoint({ status: 'running', phase: 'search', selection: run.selection,
             token: `LC${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}` });
           if (!run.selection) throw new Error('请重新选择物料来源后再开始。');
-          const { workflow, images, chat } = await authorizeSelection(run.selection);
+          const { workflow, images, chat, handoff, output } = await authorizeSelection(run.selection);
           const { id, version, manifestSha256 } = workflow.artifact.entry;
-          const artifacts = chat ? [images.artifact, chat.artifact] : [images.artifact];
+          const artifacts = [images.artifact, ...(chat ? [chat.artifact] : []), ...(handoff && (!chat || handoff.artifact.entry.id !== chat.artifact.entry.id) ? [handoff.artifact] : []), ...(output ? [output.artifact] : [])];
           const siteApplications = artifacts.map(({ entry }) => ({
             id: entry.id, version: entry.version, manifestSha256: entry.manifestSha256,
           }));
           await checkpoint({ application: { id, version, manifestSha256 }, siteApplications },
             workflow.artifact, ...artifacts);
           await executePlace(job, queue.settings, checkpoint, signal, services, workflow,
-            { images: images.adapter, vision: chat?.adapter, visionArtifact: chat?.artifact });
+            { images: images.adapter, imagesArtifact: images.artifact, vision: chat?.adapter, visionArtifact: chat?.artifact, pasteArtifact: handoff?.artifact,
+              generationArtifact: output?.artifact });
         }
       } catch (error) {
         await recordFailure(run, job, error);
@@ -236,7 +280,7 @@ export function createLocationController(store: QueueStore, schedule: (active: b
           if (!selection?.source || typeof selection.extra !== 'string' || selection.extra.length > 120) {
             throw new Error('请选择物料来源，附加要求不能超过 120 字。');
           }
-          if (selection.filter && message.consent !== true) throw new Error('请确认图片使用与提交授权。');
+          if ((selection.filter || selection.generation) && message.consent !== true) throw new Error('请确认图片使用与提交授权。');
           if (!queue.jobs.some(job => job.status === 'pending')) throw new Error('没有待处理地点。');
           await authorizeSelection(selection);
           queue.active = { id: crypto.randomUUID(), selection };
@@ -246,6 +290,14 @@ export function createLocationController(store: QueueStore, schedule: (active: b
           const job = queue.jobs.find(job => job.id === message.id && job.status === 'uncertain');
           if (!job) throw new Error('该任务没有待核对的发送记录。');
           queue.active = { id: crypto.randomUUID(), recoveryId: message.id };
+          break;
+        }
+        case 'recover-generation': {
+          const job = queue.jobs.find(job => job.id === message.id && job.status === 'generation-review');
+          if (!job?.generations?.some(item => item.stage === 'waiting' && item.remoteId)
+            && !job?.generations?.length || job.generations.every(item => item.stage === 'done'))
+            throw new Error('没有可查询的生图任务。');
+          queue.active = { id: crypto.randomUUID(), recoveryId: message.id, generationRecovery: true };
           break;
         }
       }

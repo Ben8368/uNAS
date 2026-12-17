@@ -4,7 +4,7 @@ import { browserPermissions } from '@kernel/browser'
 import { taskClient } from '@webos/runtime-sdk/client'
 import { locationAppId } from './definition'
 import type { Command, QueueView } from './state'
-import { originalFilter, resolveSelection } from './drivers'
+import { generationDriver, originalFilter, resolveSelection } from './drivers'
 import { exportCSV, parseCSV, placesFromRows, readUtf8File } from './workflow-data'
 import { readXlsx } from '@webos/file-formats/xlsx'
 
@@ -45,6 +45,11 @@ export const locationHost: LocationHost = {
     const { id } = job
     await requestOrigins(originalFilter(job).service.origins)
     await command({ type: 'recover', id })
+  },
+  async recoverGeneration(job) {
+    const driver = generationDriver(job.selection.generation.driver)
+    await requestOrigins(driver.service.origins)
+    await command({ type: 'recover-generation', id: job.id })
   },
   async exportResults(format) {
     const { jobs } = await command({ type: 'read' })

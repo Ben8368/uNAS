@@ -13,10 +13,28 @@ export type Module = {
   capabilities?: string[];
   service?: boolean;
   origins?: string[];
+  network?: { page: string; modulePattern: string; clientExport: string; clientBasePath: string; routes: Record<string, string> };
   provides?: string[];
   dependencies?: string[];
   optionalRequires?: string[];
 };
+
+function validImageNetwork(network: NonNullable<Module['network']>, origins?: string[]) {
+  try {
+    const page = new URL(network.page);
+    return page.protocol === 'https:' && !page.username && !page.password && !page.port && !page.hash
+      && origins?.includes(page.origin + '/*') && typeof network.modulePattern === 'string'
+      && network.modulePattern.startsWith('^/') && network.modulePattern.endsWith('$')
+      && network.modulePattern.length <= 120 && !/[()|{}]/.test(network.modulePattern)
+      && (new RegExp(network.modulePattern), true)
+      && /^[a-zA-Z_$][\w$]{0,40}$/.test(network.clientExport)
+      && /^\/[a-zA-Z0-9_/-]{0,80}$/.test(network.clientBasePath) && !network.clientBasePath.endsWith('/')
+      && Object.keys(network.routes).length === 5
+      && ['upload-init', 'upload-chunk', 'upload-complete', 'submit', 'status'].every(key =>
+        /^\/[a-zA-Z0-9_/-]{1,200}$/.test(network.routes[key]) && !network.routes[key].includes('//')
+          && network.routes[key].startsWith(network.clientBasePath + '/'));
+  } catch { return false; }
+}
 export type System = { desktop: string; services: string; theme: string; modules: Module[] };
 type Manifest = {
   version: string;
@@ -129,6 +147,8 @@ export async function inspect(raw: string, fence?: string) {
             m.origins.some(
               (o) => typeof o !== 'string' || !/^https:\/\/(?:\*\.)?(?:[a-z0-9-]+\.)+[a-z]{2,}\/\*$/.test(o),
             ))) ||
+        (m.network !== undefined && (m.runtime !== 'site-adapter' || !m.provides?.includes('images.generate.v1') ||
+          !validImageNetwork(m.network, m.origins))) ||
         (m.dependencies &&
           (!Array.isArray(m.dependencies) ||
             m.dependencies.some(

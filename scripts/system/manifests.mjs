@@ -18,6 +18,23 @@ function validDriverCapabilities(names) {
     && names.every(name => typeof name === 'string' && name.length <= 64 && /^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)*\.v[1-9]\d*$/.test(name));
 }
 
+function validNetwork(network, origins) {
+  try {
+    const page = new URL(network.page);
+    return page.protocol === 'https:' && !page.username && !page.password && !page.port && !page.hash
+      && origins?.includes(page.origin + '/*') && typeof network.modulePattern === 'string'
+      && network.modulePattern.startsWith('^/') && network.modulePattern.endsWith('$')
+      && network.modulePattern.length <= 120 && !/[()|{}]/.test(network.modulePattern)
+      && (new RegExp(network.modulePattern), true)
+      && /^[a-zA-Z_$][\w$]{0,40}$/.test(network.clientExport)
+      && /^\/[a-zA-Z0-9_/-]{0,80}$/.test(network.clientBasePath) && !network.clientBasePath.endsWith('/')
+      && Object.keys(network.routes).length === 5
+      && ['upload-init', 'upload-chunk', 'upload-complete', 'submit', 'status'].every(key =>
+        /^\/[a-zA-Z0-9_/-]{1,200}$/.test(network.routes[key]) && !network.routes[key].includes('//')
+          && network.routes[key].startsWith(network.clientBasePath + '/'));
+  } catch { return false; }
+}
+
 export function validateManifest(meta, id) {
   const { runtime, hostApiVersion: api, capabilities, dependencies = [], window } = meta,
     profile = Object.hasOwn(profiles, runtime) && profiles[runtime],
@@ -40,6 +57,8 @@ export function validateManifest(meta, id) {
     (runtime !== 'site-adapter' && (meta.service !== undefined || meta.provides !== undefined)) ||
     (meta.origins !== undefined && (runtime !== 'site-adapter' || !Array.isArray(meta.origins)
       || meta.origins.some(origin => typeof origin !== 'string' || !/^https:\/\/(?:\*\.)?(?:[a-z0-9-]+\.)+[a-z]{2,}\/\*$/.test(origin)))) ||
+    (meta.network !== undefined && (runtime !== 'site-adapter' || !meta.provides?.includes('images.generate.v1')
+      || !validNetwork(meta.network, meta.origins))) ||
     (runtime === 'site-adapter' && (typeof meta.service !== 'string' || !validDriverCapabilities(meta.provides))) ||
     (meta.requires !== undefined && (runtime !== 'workflow' || !validDriverCapabilities(meta.requires))) ||
     (meta.optionalRequires !== undefined && (runtime !== 'workflow' || !validDriverCapabilities(meta.optionalRequires)

@@ -1,0 +1,33 @@
+{
+  "version": "0.0.1",
+  "title": "Tec Creative 生图",
+  "description": "通过网站网络接口生成图片和上传参考图。",
+  "minimumHostVersion": "0.0.1",
+  "runtime": "site-adapter",
+  "origins": ["https://tec-creative.tec-do.cn/*"],
+  "network": {
+    "page": "https://tec-creative.tec-do.cn/tool?key=image_gen_flow&id=7",
+    "modulePattern": "^/assets/main-[\\w-]+\\.js$",
+    "clientExport": "i",
+    "clientBasePath": "/api",
+    "routes": {
+      "upload-init": "/api/chunk_upload/init",
+      "upload-chunk": "/api/chunk_upload/upload",
+      "upload-complete": "/api/chunk_upload/complete",
+      "submit": "/api/ai/workflow/task",
+      "status": "/api/ai/workflow/task"
+    }
+  },
+  "hostApiVersion": 5,
+  "capabilities": [],
+  "id": "tec-creative",
+  "schemaVersion": 1,
+  "kernelApi": 1,
+  "osApi": 1,
+  "category": "AI",
+  "provides": ["images.generate.v1"],
+  "service": "service.ts",
+  "validator": "validate.ts",
+  "icon": "icon.png",
+  "entry": "site-adapter.json"
+}

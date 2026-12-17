@@ -1,9 +1,9 @@
 import { LineIcon } from '@webos/ui/LineIcon'
 import { observeApps } from '@webos/runtime-sdk/client'
-import { sources, filters, originalSource } from './src/drivers'
+import { sources, filters, pastes, generators, generationDriver, originalSource } from './src/drivers'
 import { locationHost } from './src/host'
 import { useEffect, useRef, useState } from 'react'
-import type { Job, Selection } from './src/state'
+import type { GenerationSelection, Job, Selection } from './src/state'
 
 const pages = [['物料准备', 'folder'], ['成品生产', 'package']] as const
 type LocationJob = Job
@@ -16,6 +16,7 @@ export type LocationHost = {
   start(selection: Selection, consent: boolean): Promise<void>
   pause(): Promise<void>
   recover(job: Job): Promise<void>
+  recoverGeneration(job: Job): Promise<void>
   resetUpload(id: string): Promise<void>
   retry(): Promise<void>
   exportResults(format?: 'history'): Promise<void>
@@ -23,7 +24,7 @@ export type LocationHost = {
 
 const statuses = {
   pending: '待处理', running: '运行中', done: '完成', failed: '失败',
-  uncertain: '待恢复', historical: '历史记录', review: '待核对',
+  uncertain: '待恢复', historical: '历史记录', review: '待核对', 'generation-review': '生图待核对',
 }
 
 function AdapterAlert({ job }: { job: LocationJob }) {
@@ -40,6 +41,8 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
   const [enabled, setEnabled] = useState<string[]>([])
   const [source, setSource] = useState('')
   const [filter, setFilter] = useState('')
+  const [paste, setPaste] = useState('')
+  const [generation, setGeneration] = useState<GenerationSelection>()
   const [extra, setExtra] = useState('')
   const fileInput = useRef<HTMLInputElement>(null)
   function clearFile() {
@@ -53,6 +56,8 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
     setEnabled(available)
     setSource(value => available.includes(value) ? value : '')
     setFilter(value => available.includes(value) ? value : '')
+    setPaste(value => available.includes(value) ? value : '')
+    setGeneration(value => value && available.includes(value.driver) ? value : undefined)
     setConsent(false)
   }), [])
 
@@ -98,7 +103,20 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
   const target = filters.find(item => item.id === filter)
   const jobs = queue?.jobs ?? []
   const pending = jobs.filter(job => job.status === 'pending').length
-  const selection = { source, filter, extra: extra.trim() }
+  const selection: Selection = { source, filter: filter || undefined, paste: paste || undefined, extra: extra.trim(), ...(generation && { generation }) }
+  const models = generation ? generationDriver(generation.driver).service.models : []
+  const model = models.find(item => item.id === generation?.settings.model)
+  function changeGenerationDriver(id: string) {
+    setConsent(false)
+    if (!id) { setGeneration(undefined); return }
+    const first = generationDriver(id).service.models[0]
+    setGeneration({ driver: id, settings: { model: first.id, aspectRatio: first.ratios[0], imageCount: first.counts[0],
+      imagePrompt: '根据参考图生成画面，保留主体和场景特征。' } })
+  }
+  function changeGenerationSettings(patch: Partial<GenerationSelection['settings']>) {
+    setGeneration(value => value && ({ ...value, settings: { ...value.settings, ...patch } }))
+    setConsent(false)
+  }
   const options = (drivers: typeof sources) => drivers.map(({ id, title }) =>
     <option key={id} value={id} disabled={!enabled.includes(id)}>
       {title}{!enabled.includes(id) && '（未启用）'}
@@ -144,28 +162,63 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
               </label>
               <label>附加要求
                 <input value={extra} maxLength={120} disabled={locked} placeholder="追加搜索词，如夜景"
-                  onChange={event => setExtra(event.target.value)} />
+                  onChange={event => { setExtra(event.target.value); setConsent(false) }} />
               </label>
               <label>AI 筛选
-                <select value={filter} disabled={locked} onChange={event => { setFilter(event.target.value); setConsent(false) }}>
+                <select value={filter} disabled={locked} onChange={event => {
+                  const id = event.target.value
+                  setFilter(id); setConsent(false)
+                  setPaste(pastes.some(item => item.id === id) ? id : '')
+                  if (!id && generation?.inputs === 'matched-high') setGeneration(value => value && ({ ...value, inputs: 'all' }))
+                }}>
                   <option value="">不筛选</option>
                   {options(filters)}
                 </select>
               </label>
+              {filter && <label>图片交接
+                <select value={paste} disabled={locked} onChange={event => { setPaste(event.target.value); setConsent(false) }}>
+                  <option value="">请选择交接驱动</option>
+                  {options(pastes)}
+                </select>
+              </label>}
             </div>
+            <label>图片生成
+              <select value={generation?.driver ?? ''} disabled={locked || (!!filter && !paste)} onChange={event => changeGenerationDriver(event.target.value)}>
+                <option value="">不生成</option>{options(generators)}
+              </select>
+            </label>
+            {generation && <div className="materials-fields">
+              <label>输入图片<select value={generation.inputs ?? (filter ? 'matched-high' : 'all')} disabled={locked}
+                onChange={event => { setGeneration(value => value && ({ ...value, inputs: event.target.value as 'all' | 'matched-high' })); setConsent(false) }}>
+                <option value="all">全部采集图片</option>{filter && <option value="matched-high">匹配且置信度高</option>}
+              </select></label>
+              <label>生图模型<select value={generation.settings.model} disabled={locked} onChange={event => {
+                const next = models.find(item => item.id === event.target.value);
+                if (next) changeGenerationSettings({ model: next.id, aspectRatio: next.ratios[0], imageCount: next.counts[0] });
+              }}>{models.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
+              <label>比例<select value={generation.settings.aspectRatio} disabled={locked}
+                onChange={event => changeGenerationSettings({ aspectRatio: event.target.value })}>
+                {model?.ratios.map(value => <option key={value}>{value}</option>)}</select></label>
+              <label>每图数量<select value={generation.settings.imageCount} disabled={locked}
+                onChange={event => changeGenerationSettings({ imageCount: event.target.value })}>
+                {model?.counts.map(value => <option key={value}>{value}</option>)}</select></label>
+              <label>生图提示词<textarea maxLength={3000} value={generation.settings.imagePrompt} disabled={locked}
+                onChange={event => changeGenerationSettings({ imagePrompt: event.target.value })} /></label>
+              <small>每张选中的图片单独作为参考图提交，可能消耗网站积分。</small>
+            </div>}
             {!sources.some(item => enabled.includes(item.id)) && <small>可先整理任务清单。需要收集图片时，请在应用中心安装并启用物料来源驱动。</small>}
-            {target && <label className="materials-consent">
+            {(target || generation) && <label className="materials-consent">
               <input type="checkbox" checked={consent} disabled={locked} onChange={event => setConsent(event.target.checked)} />
-              我确认有权使用这些图片，并允许将图片提交给{target.title}核验。
+              我确认有权使用这些图片。{target && `允许将图片提交给${target.title}核验。`}{generation && '允许将图片提交给所选生图驱动并使用网站积分。'}
             </label>}
             <div className="app-toolbar-row">
               {queue?.active
                 ? <button className="app-tool-button" disabled={busy} onClick={() => void perform(host.pause)}>
                     <LineIcon name="pause" />暂停</button>
                 : <button className="app-tool-button materials-start"
-                    disabled={busy || !pending || !source || (!!filter && !consent)}
+                    disabled={busy || !pending || !source || (!!filter && !paste) || (!!filter || !!generation) && !consent || !!generation && !generation.settings.imagePrompt.trim()}
                     onClick={() => void perform(() => host.start(selection, consent))}>
-                    <LineIcon name="play" />{filter ? '开始核验' : '收集物料'}</button>}
+                    <LineIcon name="play" />{generation ? '开始批量生产' : filter ? '开始核验' : '收集物料'}</button>}
               {jobs.some(job => job.status === 'failed') && <button className="app-tool-button" disabled={locked}
                 onClick={() => void perform(host.retry)}>重试失败任务</button>}
               <div className="app-toolbar-end">
@@ -198,6 +251,10 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
                   </div>}
                   {job.status === 'uncertain' && <button className="app-tool-button" disabled={busy || !!queue.active}
                     onClick={() => void perform(() => host.recover(job))}>读取原会话回复</button>}
+                  {job.status === 'generation-review' && (job.generations?.some(item => item.stage === 'waiting' && item.remoteId)
+                    || job.generations?.every(item => item.stage === 'done')) &&
+                    <button className="app-tool-button" disabled={busy || !!queue.active}
+                      onClick={() => void perform(() => host.recoverGeneration(job))}>查询已提交的生图任务</button>}
                   {job.sources?.map((source, index) => <div key={index} className="signed-app-actions">
                     <span>图片 {index + 1} · {source.title || driver?.title || '物料'}</span>
                     <button className="app-tool-button" disabled={busy || !driver}
@@ -208,12 +265,34 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
                   {job.results.map(result => <p key={result.index}>
                     图片 {result.index} · {result.result} · {result.confidence} · {result.reason}
                   </p>)}
+                  {job.generations?.map(item => <div key={item.index}>图片 {item.index} 生图 · {
+                    ({ planned: '待提交', uploading: '上传中', submitting: '提交待核对', waiting: '生成中', done: '完成' })[item.stage]}
+                    {item.remoteId && <span> · {item.remoteId}</span>}
+                    {item.images?.map((url, index) => <a key={url} href={url} target="_blank" rel="noreferrer"> 成品 {index + 1}</a>)}
+                  </div>)}
                 </details>
               </li>
             })}
           </ul>
         </div>
-        {page === '成品生产' && <div className="production-panel" aria-label="成品生产" />}
+        {page === '成品生产' && <div className="production-panel" aria-label="成品生产">
+          <div className="app-preview-toolbar"><strong>生图记录</strong><p>查看各任务的生图状态和成品。</p></div>
+          {!jobs.some(job => job.generations?.length) && <div className="app-preview-empty"><LineIcon name="package" />暂无生图记录</div>}
+          <ul className="materials-queue">{jobs.filter(job => job.generations?.length).map(job => <li key={job.id}>
+            <details open><summary>{job.place} · {statuses[job.status]}</summary>
+              {job.error && <p role="alert">{job.error}</p>}
+              {job.generations.map(item => <div key={item.index}>
+                图片 {item.index} · {({ planned: '待提交', uploading: '上传中', submitting: '提交待核对', waiting: '生成中', done: '完成' })[item.stage]}
+                {item.images?.map((url, index) => <a key={url} href={url} target="_blank" rel="noreferrer"> 成品 {index + 1}</a>)}
+              </div>)}
+              {job.status === 'generation-review' && (job.generations.some(item => item.stage === 'waiting' && item.remoteId)
+                || job.generations.every(item => item.stage === 'done')) &&
+                <button className="app-tool-button" disabled={busy || !!queue?.active}
+                  onClick={() => void perform(() => host.recoverGeneration(job))}>查询已提交任务</button>}
+            </details>
+          </li>)}</ul>
+          {actionError && <p role="alert">{actionError}</p>}
+        </div>}
         {page === '物料准备' && <footer className="app-content-footer">共 {jobs.length} 项　待处理 {pending} 项</footer>}
       </section>
     </div>

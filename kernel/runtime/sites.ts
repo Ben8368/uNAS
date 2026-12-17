@@ -3,6 +3,8 @@ import { imageBytes, siteAccess } from './site-access';
 import { openSearchPage, readSearchResponse, stopSearchResponse, executeTopFrame, executeImageAction } from '../hal/browser';
 import { interact } from '../hal/document';
 import type { Image } from '../loader/image';
+import { imageNetworkRequest } from '../hal/image-network';
+import { installedApps } from '../loader/manager';
 
 const searches = new Map<number, { key: string; addresses: Set<string>; endpoint: string; unregister: () => Promise<void> }>();
 function releaseSearch(id: number, removed = false) {
@@ -39,6 +41,21 @@ chrome.tabs.onRemoved.addListener((id) => {
 export async function siteCall(image: Image, method: string, args: any[]) {
   const [a, b, c] = args;
   const { origins, allowed, authorizedOrigins } = await siteAccess(image);
+  if (method === 'image-network.request') {
+    const current = await authorizedOrigins('images.generate.v1');
+    const driver = image.system.modules.find(module => module.id === a && module.provides?.includes('images.generate.v1'));
+    const state = await installedApps();
+    const installed = state.apps.find(app => app.entry.id === a);
+    const selected = image.system.modules.some(module => module.service
+      && (module.dependencies?.includes(a) || module.optionalRequires?.includes('images.generate.v1'))
+      && state.apps.some(app => app.entry.id === module.id && app.enabled && !state.revoked.includes(app.entry.manifestSha256)));
+    if (!selected || !driver?.network || !installed?.enabled || state.revoked.includes(installed.entry.manifestSha256)
+      || !b?.core?.wasmHash) throw new Error('生图驱动未授权。');
+    await assertCoreReady(b.core);
+    const page = await allowed(driver.network.page, current);
+    if (!driver.origins?.includes(page.origin + '/*')) throw new Error('生图驱动站点未授权。');
+    return imageNetworkRequest(driver.network, b.operation, b.payload);
+  }
   if (method === 'sites.has')
     return (
       Array.isArray(a) &&
@@ -119,7 +136,7 @@ export async function siteCall(image: Image, method: string, args: any[]) {
   if (
     method === 'page.action' &&
     a.documentIds?.length === 1 &&
-    ['read', 'attach', 'upload', 'paste', 'fill', 'send', 'uploads', 'request'].includes(b)
+    ['read', 'paste', 'uploads', 'request'].includes(b)
   ) {
     if (b !== 'read') {
       if (!owned.has(tabId) || active || pinned || !c.core?.wasmHash)

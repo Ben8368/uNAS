@@ -56,12 +56,12 @@ test('signed catalog binds the versioned app assets and omits a revoked version'
   await assert.rejects(buildSampleDistribution({ ...options, sequence: 0 }), /sequence/);
 
   const bundles = await buildAppDistribution({ ...options, sequence: 3, revokedManifestDigests: [] });
-  const updated = new Set(['location-check', 'doubao-adapter']);
-  assert.ok(bundles.every(({ entry }) => entry.version === (updated.has(entry.id) ? '0.0.2' : '0.0.1') && entry.requirements.minimumHostVersion === '0.0.1'));
-  assert.deepEqual(bundles.map(bundle => bundle.entry.id), ['doubao-adapter', 'fetcher', 'location-check', 'place-list', 'sandbox-sample', 'workspace-settings', 'xhs-adapter']);
+  const versions = new Map([['location-check', '0.0.3'], ['doubao-adapter', '0.0.3']]);
+  assert.ok(bundles.every(({ entry }) => entry.version === (versions.get(entry.id) ?? '0.0.1') && entry.requirements.minimumHostVersion === '0.0.1'));
+  assert.deepEqual(bundles.map(bundle => bundle.entry.id), ['creative-image', 'doubao-adapter', 'fetcher', 'location-check', 'place-list', 'sandbox-sample', 'tec-creative', 'workspace-settings', 'xhs-adapter']);
   assert.deepEqual(document(await readFile(catalogFile)).workspace,
     { kernelApi: 1, osApi: 1, title: 'uNAS', apps: ['place-list', 'sandbox-sample'],
-      workflows: ['doubao-adapter', 'location-check', 'xhs-adapter'] });
+      workflows: ['creative-image', 'doubao-adapter', 'location-check', 'tec-creative', 'xhs-adapter'] });
   const byId = new Map(bundles.map(bundle => [bundle.entry.id, bundle]));
   const places = byId.get('place-list');
   const script = await readFile(join(root, places.tag, 'app.js'), 'utf8');

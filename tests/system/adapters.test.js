@@ -52,35 +52,19 @@ test('injected Xiaohongshu adapter reads five distinct covers and stops for veri
   assert.match(readSearch('Shanghai', 'section', 'img').error, /安全验证/);
 });
 
-test('injected Doubao adapter requires five attachments and matching draft before send', async t => {
-  const config = {editor: 'textarea', send: '#send', attachments: 'img', reply: 'article'};
-  const token = 'LC0123456789abcdefghij';
-  const dom = await page(t, 'https://www.doubao.com/chat/fixture',
-    `<main><textarea></textarea><button id="send">发送</button>${'<img>'.repeat(5)}</main>
-     <article>END_${token}</article>`);
-  const document = dom.window.document;
-  const action = injected(dom, 'doubaoPage');
-  const send = document.querySelector('#send');
-  let clicks = 0;
-  send.addEventListener('click', () => clicks++);
-  assert.match((await action('inspect', {...config, editor: '.outdated-editor'})).selectorMissing, /输入框/);
-  assert.match((await action('inspect', {...config, send: '.outdated-send'})).selectorMissing, /发送按钮/);
-  const scoped = {...config, composer: 'main'};
-  assert.match((await action('inspect', {...scoped, send: '.outdated-send'})).selectorMissing, /发送按钮/);
-  send.disabled = true;
-  const waiting = await action('inspect', scoped);
-  assert.equal(waiting.ready, true);
-  assert.equal(waiting.enabled, false);
-  assert.equal(waiting.selectorMissing, undefined);
-  send.disabled = false;
-  assert.match((await action('send', config, {token})).error, /未点击发送/);
-  assert.equal((await action('fill', config, {token, prompt: `核验 ${token}`})).filled, true);
-  const image = document.querySelector('img');
-  image.remove();
-  assert.match((await action('send', config, {token})).error, /未点击发送/);
-  assert.equal(clicks, 0);
-  document.querySelector('main').append(image);
-  assert.equal((await action('send', config, {token})).clicked, true);
-  assert.equal(clicks, 1);
-  assert.equal((await action('reply', config, {token})).text, `END_${token}`);
+test('豆包页面适配通过受限操作读取状态并交接图片', async () => {
+  const { doubaoPage } = await import('../../drivers/doubao/doubao.ts');
+  const calls = [];
+  const call = async (op, input) => {
+    calls.push(op);
+    if (op === 'read-url') return { result: 'https://www.doubao.com/chat/' };
+    if (op === 'read') return { result: { url: 'https://www.doubao.com/chat/', guards: [[], []],
+      body: '', draft: '', count: 0, busy: false } };
+    assert.equal(op, 'paste');
+    assert.equal(input.files.length, 5);
+    return { result: { ok: true } };
+  };
+  const result = await doubaoPage.operation(call, 'paste', {}, { files: Array.from({ length: 5 }, () => ({})) });
+  assert.equal(result.result.triggered, true);
+  assert.deepEqual(calls, ['read-url', 'read', 'paste']);
 });

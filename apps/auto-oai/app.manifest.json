@@ -1,10 +1,10 @@
 {
-  "version": "0.0.2",
+  "version": "0.0.3",
   "title": "AutoOAI",
-  "description": "导入任务清单，按需收集图片和使用 AI 筛选物料。",
+  "description": "导入任务清单，自由组合图片采集、AI 鉴定、图片交接和生图能力。",
   "minimumHostVersion": "0.0.1",
   "runtime": "workflow",
-  "optionalRequires": ["images.search.v1", "ai.vision.v1", "images.paste.v1"],
+  "optionalRequires": ["images.search.v1", "ai.vision.v1", "images.paste.v1", "images.generate.v1"],
   "id": "location-check",
   "sourceDirectory": "auto-oai",
   "schemaVersion": 1,

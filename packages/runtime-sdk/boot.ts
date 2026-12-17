@@ -272,3 +272,6 @@ export const openSearchSource = (url: string, download: boolean) => call('search
 export function executeImageAction(target: any, action: 'uploads' | 'request', input: any) {
   return call('page.action', target, action, { ...input, core: pinned });
 }
+
+export const requestImageNetwork = (driver: string, operation: string, payload: unknown) =>
+  call('image-network.request', driver, { operation, payload, core: pinned });
