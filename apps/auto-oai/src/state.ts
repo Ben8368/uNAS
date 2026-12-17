@@ -6,7 +6,10 @@ import type { ErrorCode } from '@kernel/errors';
 import type { SiteAdapterError } from '@webos/driver-sdk/page';
 
 import type { Chat, Cover, SearchSelectors, VisionSelectors } from '@webos/driver-sdk/contracts';
-export type Selection = { source: string; filter?: string; extra: string };
+import type { ImageSettings } from '@webos/driver-sdk/creative-image';
+export type GenerationSelection = { driver: string; inputs?: 'all' | 'matched-high'; settings: Pick<ImageSettings, 'model' | 'imagePrompt' | 'aspectRatio' | 'imageCount'> };
+export type Selection = { source: string; filter?: string; paste?: string; extra: string; generation?: GenerationSelection };
+export type Generation = { index: number; stage: 'planned' | 'uploading' | 'submitting' | 'waiting' | 'done'; submissionId?: string; remoteId?: string; images?: string[] };
 
 const selectorKeys = ['card', 'cover', 'editor', 'send', 'composer', 'attachments', 'reply'] as const;
 export type Settings = Partial<SearchSelectors & VisionSelectors> & { delay: number; timeout: number };
@@ -18,7 +21,7 @@ export type AppIdentity = Pick<Entry, 'id' | 'version' | 'manifestSha256'>;
 export type Job = {
   id: string;
   place: string;
-  status: 'pending' | 'running' | 'done' | 'failed' | 'uncertain' | 'historical' | 'review';
+  status: 'pending' | 'running' | 'done' | 'failed' | 'uncertain' | 'historical' | 'review' | 'generation-review';
   phase: string;
   sources: Cover[];
   results: Result[];
@@ -34,8 +37,11 @@ export type Job = {
   selection?: Selection;
   siteApplications?: AppIdentity[];
   replyUntil?: number;
+  imageHashes?: string[];
+  generations?: Generation[];
+  generationAccount?: string;
 };
-export type Run = { id: string; recoveryId?: string; selection?: Selection };
+export type Run = { id: string; recoveryId?: string; generationRecovery?: boolean; selection?: Selection; generationAccount?: string };
 export type TaskEvent = {
   at: number;
   jobId: string;
@@ -44,8 +50,14 @@ export type TaskEvent = {
   errorCode?: ErrorCode;
   adapterIssue?: Job['adapterIssue'];
 };
-export type Queue = { jobs: Job[]; settings: Settings; active: Run | null; nextAt: number; appArtifacts?: Artifact[]; events?: TaskEvent[] };
-export type QueueView = Omit<Queue, 'appArtifacts'>;
+export type Queue = { jobs: Job[]; settings: Settings; active: Run | null; nextAt: number; appArtifacts?: Artifact[]; generationArtifacts?: Artifact[]; events?: TaskEvent[] };
+export type QueueView = Omit<Queue, 'appArtifacts' | 'generationArtifacts'>;
+
+export function canRecoverGeneration(job?: Job) {
+  const generations = job?.generations;
+  return Boolean(generations?.length && (generations.every(item => item.stage === 'done')
+    || generations.some(item => item.stage === 'waiting' && item.remoteId)));
+}
 
 export function recordTaskEvent(queue: Queue, job: Job) {
   const { id: jobId, status, phase, errorCode, adapterIssue } = job;
@@ -56,7 +68,7 @@ export type Command =
   | { type: 'read' | 'pause' | 'retry' }
   | { type: 'add'; places: string[] }
   | { type: 'start'; consent: boolean; selection: Selection }
-  | { type: 'recover' | 'reset-upload'; id: string }
+  | { type: 'recover' | 'reset-upload' | 'recover-generation'; id: string }
   | { type: 'settings'; settings: Settings };
 
 export function normalizeSettings(input: Partial<Settings> = {}): Settings {

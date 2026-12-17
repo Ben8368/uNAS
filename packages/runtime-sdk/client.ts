@@ -41,3 +41,4 @@ export const system = {
     return version
   },
 }
+export const openImageResult = (value: string) => invoke<void>('kernel.open-image-result', { value })

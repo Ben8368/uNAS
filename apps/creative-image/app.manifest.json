@@ -1,0 +1,23 @@
+{
+  "version": "0.0.1",
+  "title": "AI 生图",
+  "description": "使用网站驱动进行文生图和参考图生图。",
+  "minimumHostVersion": "0.0.1",
+  "runtime": "workflow",
+  "dependencies": ["tec-creative"],
+  "requires": ["images.generate.v1"],
+  "id": "creative-image",
+  "schemaVersion": 1,
+  "kernelApi": 1,
+  "osApi": 1,
+  "category": "AI",
+  "hostApiVersion": 2,
+  "capabilities": ["creative.generate"],
+  "labels": { "creative.generate": "上传参考图并使用授权网站积分生成图片" },
+  "entry": "creative-image.json",
+  "validator": "src/definition.ts",
+  "background": "src/background.ts",
+  "ui": "App.tsx",
+  "window": { "width": 900, "height": 680 },
+  "icon": "icon.png"
+}

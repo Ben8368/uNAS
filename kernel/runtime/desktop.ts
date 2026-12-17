@@ -50,6 +50,13 @@ export function desktop(image: Image) {
           return browserSystem.platform();
         case 'downloads.start':
           return startBrowserDownload(a);
+        case 'system.open-image-result': {
+          if (typeof a !== 'string' || a.length > 4096) throw new Error('成品图片地址无效。');
+          const url = new URL(a);
+          if (url.protocol !== 'https:' || url.username || url.password) throw new Error('成品图片地址无效。');
+          await chrome.tabs.create({ url: url.href });
+          return;
+        }
         case 'search.source':
           return openSearchSource(image, a, b);
         case 'downloads.list':

@@ -7,6 +7,8 @@ import * as sites from './sites';
 import type { Chat, Job, Settings } from './state';
 import type { VisionAdapter, SearchAdapter } from '@webos/driver-sdk/contracts';
 import { originalFilter, resolveSelection, type filterDriver, type sourceDriver } from './drivers';
+import { generateImages, generationInputs, generationImage, imageHash, type SaveGenerationReceipt } from './generation';
+import type { ImageFile } from '@webos/driver-sdk/page';
 
 export const taskServices = { ...sites, assertCoreReady, getCorePrompt, parseCoreReply, getLocationWorkflow, getSiteAdapter };
 type Vision = ReturnType<typeof filterDriver>;
@@ -16,7 +18,8 @@ export type TaskServices = typeof taskServices & Partial<Pick<Search['service'],
 type Checkpoint = (patch: Partial<Job>) => Promise<void>;
 type Workflow = Awaited<ReturnType<typeof getLocationWorkflow>>;
 
-export async function recoverReply(job: Job, settings: Settings, save: Checkpoint, signal: AbortSignal, services: TaskServices, workflow?: Workflow, adapter?: VisionAdapter) {
+export async function recoverReply(job: Job, settings: Settings, save: Checkpoint, signal: AbortSignal, services: TaskServices,
+  workflow?: Workflow, adapter?: VisionAdapter, continueGeneration = false) {
   const vision = originalFilter(job);
   adapter ??= vision.service.legacyAdapter;
   const { reconnectChat, readChat, conversationUrl } = { ...vision.service, ...services };
@@ -52,12 +55,14 @@ export async function recoverReply(job: Job, settings: Settings, save: Checkpoin
     const parsed = await services.parseCoreReply(raw, job.token, core);
     return parsed ? { value: parsed } : { reason: '等待符合格式的稳定回复' };
   }, job.replyUntil, `${vision.title}回复`, signal);
-  await save({ status: 'done', phase: '', results, error: '', errorCode: undefined });
+  await save({ ...(continueGeneration ? { status: 'running' as const, phase: 'generation-check' }
+    : { status: 'done' as const, phase: '' }), results, error: '', errorCode: undefined });
 }
 
 export async function executePlace(job: Job, settings: Settings, save: Checkpoint, signal: AbortSignal, services: TaskServices, workflow: Workflow,
-  adapters: { images: SearchAdapter; vision?: VisionAdapter; visionArtifact?: Artifact }) {
-  const { search, vision, origins } = resolveSelection(job.selection);
+  adapters: { images: SearchAdapter; imagesArtifact?: Artifact; vision?: VisionAdapter; visionArtifact?: Artifact; pasteArtifact?: Artifact; generationArtifact?: Artifact },
+  saveReceipt: SaveGenerationReceipt) {
+  const { search, vision, paste, generation, origins } = resolveSelection(job.selection);
   const { findCovers, readImage } = { ...search.service, ...services };
   const target = vision && { ...vision.service, ...services };
   const searchSettings = { ...search.service.selectors, ...settings };
@@ -66,31 +71,41 @@ export async function executePlace(job: Job, settings: Settings, save: Checkpoin
   const core = await services.assertCoreReady();
   await save({ core });
   const clipboard = new ImageClipboard(signal);
+  const generationImages: ImageFile[] = [];
   let opened: Awaited<ReturnType<TaskServices['openChat']>>;
   let chat: Chat;
   let prompt: string;
 
   try {
-    const steps = vision ? workflow.definition.workflow.start : ['find-covers'];
+    const steps = vision ? workflow.definition.workflow.start : generation
+      ? ['find-covers', 'read-images', 'generate'] : ['find-covers'];
     for (const step of steps) {
       signal.throwIfAborted();
       switch (step) {
         case 'find-covers': {
+          await services.getSiteAdapter(search, adapters.imagesArtifact);
+          await services.requireSitePermissions(search.service.origins);
           await save({ phase: 'search' });
           const query = [job.place, job.selection.extra].filter(Boolean).join(' ');
           const covers = await findCovers(query, searchSettings, signal, adapters.images);
           if (covers.length !== 5) throw new Error('地点核验需要 5 张有效封面。');
-          if (!vision) {
+          if (!vision && !generation) {
             await save({ sources: covers, status: 'done', phase: '' });
             return;
           }
           await save({ sources: covers });
           break;
         }
-        case 'read-images':
+        case 'read-images': {
           await save({ phase: 'images' });
-          for (const [index, cover] of job.sources.entries()) clipboard.copy(await readImage(cover, index, signal));
+          for (const [index, cover] of job.sources.entries()) {
+            let image = await readImage(cover, index, signal);
+            if (generation) { image = await generationImage(image, index); generationImages.push(image); }
+            clipboard.copy(image);
+          }
+          if (generation) await save({ imageHashes: await Promise.all(generationImages.map(imageHash)) });
           break;
+        }
         case 'open-chat':
           opened = await target.openChat(chatSettings, adapters.vision, signal, 'paste');
           chat = opened.chat;
@@ -101,12 +116,14 @@ export async function executePlace(job: Job, settings: Settings, save: Checkpoin
         case 'prepare-chat':
           await services.getLocationWorkflow(workflow.artifact);
           await services.getSiteAdapter(vision, adapters.visionArtifact);
+          await services.getSiteAdapter(paste, adapters.pasteArtifact);
           await services.requireSitePermissions(origins);
           await services.assertCoreReady(core);
           await save({ chat, aiUrl: chat.url, phase: 'uploading' });
           signal.throwIfAborted();
           await clipboard.paste(5, images =>
-            target.prepareChat(chat, chatSettings, adapters.vision, images, prompt, job.token, signal, vision.paste));
+            target.prepareChat(chat, chatSettings, adapters.vision, images, prompt, job.token, signal,
+              paste?.service.pasteImages ?? (() => { throw new Error('缺少图片交接能力。'); })));
           await save({ phase: 'prepared' });
           break;
         case 'submit':
@@ -123,13 +140,20 @@ export async function executePlace(job: Job, settings: Settings, save: Checkpoin
           await save({ phase: 'reply', replyUntil: Date.now() + settings.timeout * 1000 });
           break;
         case 'collect-reply':
-          await recoverReply(job, settings, save, signal, services, workflow, adapters.vision);
+          await recoverReply(job, settings, save, signal, services, workflow, adapters.vision, Boolean(generation));
           await opened.release(job.aiUrl, job.chat);
+          if (generation) await generateImages(job, generationInputs(job), save, signal, services, workflow, generation,
+            adapters.generationArtifact, saveReceipt, generationImages, adapters.imagesArtifact);
+          return;
+        case 'generate':
+          await generateImages(job, generationInputs(job), save, signal, services, workflow, generation,
+            adapters.generationArtifact, saveReceipt, generationImages, adapters.imagesArtifact);
           return;
       }
     }
   } finally {
     clipboard.clear();
+    generationImages.length = 0;
     opened?.stopTracking();
   }
 }

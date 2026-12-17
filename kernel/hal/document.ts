@@ -84,50 +84,20 @@ export function interact(origin: string, action: string, input: any) {
   if (!button && !file) return { ...snapshot, missing: 'button' };
   const state = { ...snapshot, draft, count, busy, enabled, file: !!file };
   if (action === 'read') return state;
-  if (
-    busy ||
-    Object.entries(state).some(([key, value]) => JSON.stringify(value) !== JSON.stringify(input.expected?.[key]))
-  ) {
+  if (action !== 'paste' || busy || draft.trim() || count ||
+    Object.entries(state).some(([key, value]) => JSON.stringify(value) !== JSON.stringify(input.expected?.[key]))) {
     return { error: '页面状态已变化，操作已取消。' };
   }
-  if (action === 'attach' && !draft.trim() && !count && !file) {
-    const control = controls.find((el) => matches(label(el), f.attachLabels));
-    if (!control) throw new Error('未找到附件控件。');
-    control.click();
-  } else if ((action === 'paste' || action === 'upload' && file) && !draft.trim() && !count) {
-    const transfer = new DataTransfer();
-    for (const item of input.files) {
-      const bytes = Uint8Array.from(atob(item.base64), (ch) => ch.charCodeAt(0));
-      transfer.items.add(new File([bytes], item.name, { type: item.type }));
-    }
-    if (action === 'paste') {
-      if (transfer.files.length !== input.required || editor.disabled || editor.readOnly ||
-          !(editor.isContentEditable || editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement))
-        throw new Error('无法确认图片粘贴目标。');
-      editor.dispatchEvent(new ClipboardEvent('paste', {
-        bubbles: true, cancelable: true, composed: true, clipboardData: transfer,
-      }));
-    } else {
-      file.files = transfer.files;
-      file.dispatchEvent(new Event('input', { bubbles: true }));
-      file.dispatchEvent(new Event('change', { bubbles: true }));
-    }
-  } else if (action === 'fill' && !draft.trim() && count === input.required) {
-    editor.focus();
-    if (editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement) {
-      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(editor), 'value').set.call(editor, input.value);
-    } else editor.textContent = input.value;
-    editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: input.value }));
-    if ((editor.value ?? text(editor)).trim() !== input.value.trim()) throw new Error('内容写入失败。');
-  } else if (
-    action === 'send' &&
-    enabled &&
-    draft.trim() &&
-    draft.trim() === input.value.trim() &&
-    count === input.required &&
-    root.contains(button)
-  ) {
-    button.click();
-  } else throw new Error('操作前检查失败。');
+  const transfer = new DataTransfer();
+  for (const item of input.files) {
+    const bytes = Uint8Array.from(atob(item.base64), (ch) => ch.charCodeAt(0));
+    transfer.items.add(new File([bytes], item.name, { type: item.type }));
+  }
+  if (transfer.files.length !== input.required || editor.disabled || editor.readOnly
+      || !(editor.isContentEditable || editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement))
+    throw new Error('无法确认图片粘贴目标。');
+  editor.dispatchEvent(new ClipboardEvent('paste', {
+    bubbles: true, cancelable: true, composed: true, clipboardData: transfer,
+  }));
   return { ok: true };
 }

@@ -153,7 +153,9 @@ function assertCurrentBundlePolicy(names) {
     for (const name of names.filter(item => item.endsWith('.wpk'))) {
       const pkg = JSON.parse(readFileSync('dist/bundle/' + name, 'utf8'));
       const digest = sha256(Buffer.from(pkg.manifestText));
-      if (!available.has(digest) || revoked.has(digest)) throw new Error(name + ' 不符合当前应用目录或已撤销。');
+      if (revoked.has(digest)) throw new Error(name + ' 已被当前签名应用目录撤销。');
+      if (!available.has(digest))
+        throw new Error(name + ' 尚未登记在当前签名应用目录。请先运行 Sign app distribution 更新目录，再重跑定期发布。');
     }
   }
   if (names.some(name => name.startsWith('driver-'))) {
@@ -162,8 +164,9 @@ function assertCurrentBundlePolicy(names) {
       createPublicKey({ key: Buffer.from(process.env.CORE_DRIVER_PUBLIC_KEY_B64, 'base64'), format: 'der', type: 'spki' }));
     const name = names.find(item => item.startsWith('driver-'));
     const digest = sha256(readFileSync('dist/bundle/' + name));
-    if (catalog.driver?.sha256 !== digest || catalog.revokedDigests.includes(digest))
-      throw new Error(name + ' 不符合当前驱动目录或已撤销。');
+    if (catalog.revokedDigests.includes(digest)) throw new Error(name + ' 已被当前签名驱动目录撤销。');
+    if (catalog.driver?.sha256 !== digest)
+      throw new Error(name + ' 尚未登记在当前签名驱动目录。请先运行 Sign driver distribution 更新目录，再重跑定期发布。');
   }
   const patName = names.find(name => name.endsWith('.pat'));
   if (patName) {
