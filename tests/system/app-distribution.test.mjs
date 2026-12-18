@@ -7,8 +7,42 @@ import test from 'node:test';
 import { assertAppCatalogAvailability, assertAppCatalogCurrent, assertAppReleaseAssets } from '../../scripts/system/app-release-health.mjs';
 import { assertAppCatalogUpdate, buildAppDistribution, buildNextAppDistribution, buildSampleDistribution, signAppDocument } from '../../scripts/system/build-app-distribution.mjs';
 import { sha256 } from '../../scripts/system/release-audit.mjs';
+import { compileSystem, signSystem } from '../../scripts/system/build-system.mjs';
+import { checkPrecheckMigration } from '../../scripts/system/check-precheck-migration.mjs';
 
 const readBody = bytes => JSON.parse(Buffer.from(JSON.parse(bytes).body, 'base64'));
+
+test('撤下旧预检入口前须能下载已签名且由 AutoOAI 承接预检的稳定镜像', async t => {
+  const output = await mkdtemp(join(tmpdir(), 'unas-precheck-'));
+  t.after(() => rm(output, { recursive: true, force: true }));
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  await buildAppDistribution({ key: privateKey, sequence: 2, output });
+  const next = readBody(await readFile(join(output, 'catalog.json')));
+  const prior = { apps: [{ id: 'place-list' }] };
+  const { version } = JSON.parse(await readFile('system/package.json'));
+  const system = await compileSystem();
+  const sign = (payload, tag = version) => signSystem(payload, privateKey, { version: tag, sequence: 1 });
+  const stable = sign(system);
+  const check = ({ channel, pat }) => checkPrecheckMigration(prior, next, publicKey, path => {
+    if (path === 'os-stable/channel.json') return channel;
+    assert.equal(path, `os-v${version}/WebOS-v${version}.pat`);
+    return String(pat);
+  });
+  await check(stable);
+  const future = signSystem(system, privateKey, { version, sequence: 2, issued: Date.now() + 60000 });
+  await assert.rejects(check(future), /请先在 Pages 发布/);
+  await assert.rejects(check(sign(system, '0.0.1')), /WebOS 0\.0\.2/);
+  await assert.rejects(check({ ...stable, channel: stable.channel.replace('system-v1', 'other') }), /签名无效/);
+  await assert.rejects(check({ ...stable, pat: JSON.stringify({ channel: stable.channel, payload: '{}' }) }), /不一致/);
+  const workflow = system.modules.find(module => module.id === 'location-check');
+  await assert.rejects(check(sign({ modules: [{ ...workflow, capabilities: [] }] })), /缺少与目录兼容的 AutoOAI/);
+  delete workflow.replaces;
+  await assert.rejects(check(sign(system)), /缺少与目录兼容的 AutoOAI/);
+  const noRead = () => assert.fail('无迁移时不应下载镜像');
+  await checkPrecheckMigration(prior, prior, publicKey, noRead);
+  await checkPrecheckMigration(next, next, publicKey, noRead);
+  await assert.rejects(checkPrecheckMigration(prior, { apps: [] }, publicKey, noRead), /必须提供可用的 AutoOAI/);
+});
 
 test('signed catalog binds the versioned app assets and omits a revoked version', async t => {
   const root = await mkdtemp(join(tmpdir(), 'core-app-signing-'));

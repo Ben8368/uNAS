@@ -4,6 +4,7 @@
   "description": "在本地预检地点清单，按需组合图片采集、AI 鉴定、图片交接和生图能力。",
   "minimumHostVersion": "0.0.1",
   "runtime": "workflow",
+  "replaces": ["place-list"],
   "optionalRequires": ["images.search.v1", "ai.vision.v1", "images.paste.v1", "images.generate.v1"],
   "id": "location-check",
   "sourceDirectory": "auto-oai",
