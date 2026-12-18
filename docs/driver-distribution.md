@@ -12,7 +12,7 @@ uNAS 使用两种驱动包。工作流通过清单声明站点适配包作为必
 
 响应读取和下载需要同时更新 WebKernel 和 WebOS。旧版签名选择器包仍可用于核对页面卡片，单独更新选择器包不会安装响应读取功能。
 
-更新对应目录中的 `site-adapter.json` 和应用清单版本，按[应用分发](app-distribution.md)构建 WPK。签名驱动目录由最新日期 Release 的 `drivers.json` 提供。小红书搜索在使用前读取最新签名目录和驱动资产；签名、摘要、有效期或撤销校验失败时暂停搜索。应用中心打开时也会读取应用目录，并展示已安装适配包的可用更新。平台代码、受信服务和能力声明见[驱动解析](architecture.md#驱动解析)。
+更新对应目录中的 `site-adapter.json` 和应用清单版本，按[应用分发](app-distribution.md)构建 WPK。签名驱动目录由最新日期 Release 的 `drivers.json` 提供。平台代码、受信服务和能力声明见[驱动解析](architecture.md#驱动解析)。
 
 ## 跨页面传递图片
 

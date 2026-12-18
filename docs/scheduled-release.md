@@ -15,7 +15,7 @@ GitHub 的 `system-release` 和 `kernel-release` Environment 均允许 `main` �
 
 ## 客户端更新
 
-应用中心打开时读取 Pages 的 `registry/catalog.json`，比较已安装版本和目录版本，并展示可用更新。独立驱动在使用前读取 Pages 的 `registry/drivers.json`，校验最新目录与资产；更新配置在下次使用时生效。WebKernel 启动时从 Pages 的 `os-stable/channel.json` 读取最新系统通道，通道正文包含日期 Release Tag，因此 WebOS 可以下载同一 Release 中的最新 PAT。扩展更新配置使用 `releaseTags` 将源码版本映射到日期 Release。
+应用中心读取 Pages 的 `registry/catalog.json`，比较已安装版本和目录版本。独立驱动读取 `registry/drivers.json`，在驱动使用前校验最新目录。WebKernel 从 Pages 的 `os-stable/channel.json` 读取系统通道；通道正文包含日期 Release Tag，因此 WebOS 可以下载同一 Release 中的 PAT。扩展更新配置使用 `releaseTags` 将源码版本映射到日期 Release。
 
 ## 故障恢复
 
