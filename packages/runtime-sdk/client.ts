@@ -54,9 +54,12 @@ export type DiagnosticEntry = {
   durationMs?: number
 }
 
+export type DiagnosticConnection = { extensionId: string; reader: string; revision: string }
+
 export const diagnostics = {
   read: () => invoke<DiagnosticEntry[]>('kernel.diagnostics.read'),
   clear: () => invoke<void>('kernel.diagnostics.clear'),
-  connection: () => invoke<{ extensionId: string; reader: string }>('kernel.diagnostics.connection'),
-  authorize: (value: string) => invoke<void>('kernel.diagnostics.authorize', { value }),
+  connection: () => invoke<DiagnosticConnection>('kernel.diagnostics.connection'),
+  authorize: (reader: string, revision: string) =>
+    invoke<DiagnosticConnection & { updated: boolean }>('kernel.diagnostics.authorize', { value: { reader, revision } }),
 }

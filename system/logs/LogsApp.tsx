@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { diagnostics, type DiagnosticEntry } from '@webos/runtime-sdk/client'
+import { diagnostics, type DiagnosticConnection, type DiagnosticEntry } from '@webos/runtime-sdk/client'
 import { LineIcon } from '@webos/ui/LineIcon'
 
 const eventLabels: Record<string, string> = {
@@ -49,9 +49,10 @@ export default function LogsApp() {
   const [ready, setReady] = useState(false)
   const [clearing, setClearing] = useState(false)
   const [more, setMore] = useState(false)
-  const [connection, setConnection] = useState<{ extensionId: string; reader: string }>()
+  const [connection, setConnection] = useState<DiagnosticConnection>()
   const [reader, setReader] = useState('')
   const [connectionError, setConnectionError] = useState('')
+  const [authorizing, setAuthorizing] = useState(false)
   const revision = useRef(0)
   const refreshRef = useRef<() => Promise<void>>(undefined)
 
@@ -81,7 +82,8 @@ export default function LogsApp() {
     return () => { closed = true; window.clearInterval(timer) }
   }, [])
 
-  const modules = [...new Set(entries.map(entry => entry.module))]
+  const modules = new Set(entries.map(entry => entry.module))
+  if (module !== 'all') modules.add(module)
   const filtered = entries.filter(entry => (level === 'all' || (entry.level ?? 'normal') === level)
     && (module === 'all' || entry.module === module))
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize))
@@ -116,13 +118,17 @@ export default function LogsApp() {
   }
 
   async function authorize(value: string) {
+    if (!connection || authorizing) return
+    setAuthorizing(true)
     try {
-      await diagnostics.authorize(value)
-      setConnection(current => current && { ...current, reader: value })
-      setReader(value)
-      setConnectionError('')
+      const current = await diagnostics.authorize(value, connection.revision)
+      setConnection(current)
+      setReader(current.reader)
+      setConnectionError(current.updated ? '' : '授权已在其他窗口更改，请核对后重试。')
     } catch (cause) {
       setConnectionError(cause instanceof Error ? cause.message : '无法保存授权')
+    } finally {
+      setAuthorizing(false)
     }
   }
 
@@ -152,7 +158,7 @@ export default function LogsApp() {
         <label>模块
           <select aria-label="模块" value={module} onChange={event => { setModule(event.target.value); setPage(0) }}>
             <option value="all">全部</option>
-            {modules.map(id => <option key={id} value={id}>{moduleName(id)}</option>)}
+            {[...modules].map(id => <option key={id} value={id}>{moduleName(id)}</option>)}
           </select>
         </label>
         <div className="logs-toolbar-actions">
@@ -209,11 +215,11 @@ export default function LogsApp() {
       {connection && <section className="logs-panel" aria-label="扩展连接设置">
         <strong>扩展连接</strong>
         <label>WebKernel 扩展 ID<input value={connection.extensionId} readOnly /></label>
-        <label>获准读取日志的扩展 ID<input value={reader} onChange={event => setReader(event.target.value)} maxLength={32} /></label>
+        <label>获准读取日志的扩展 ID<input value={reader} onChange={event => setReader(event.target.value)} maxLength={32} disabled={authorizing} /></label>
         {connectionError && <p role="alert">{connectionError}</p>}
-        <div><button type="button" onClick={() => setConnection(undefined)}>关闭</button>
-          <button type="button" disabled={!connection.reader} onClick={() => void authorize('')}>撤销授权</button>
-          <button type="button" disabled={!reader.trim() || reader.trim() === connection.reader} onClick={() => void authorize(reader.trim())}>保存授权</button></div>
+        <div><button type="button" disabled={authorizing} onClick={() => setConnection(undefined)}>关闭</button>
+          <button type="button" disabled={authorizing || !connection.reader} onClick={() => void authorize('')}>撤销授权</button>
+          <button type="button" disabled={authorizing || !reader.trim() || reader.trim() === connection.reader} onClick={() => void authorize(reader.trim())}>保存授权</button></div>
       </section>}
     </main>
   )

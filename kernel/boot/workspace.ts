@@ -2,6 +2,7 @@ import { disk, installed, update, type Disk } from '../loader/image';
 import { bootSlots, installLocalImage, restorePreviousSlot } from '../recovery/system-recovery';
 import { desktop } from '../runtime/desktop';
 import { invoke } from '../ipc/workspace-ipc';
+import type { getDiagnosticConnection, setDiagnosticReader } from '../ipc/diagnostic-connection';
 
 import { panel, reset, start, file, bar, wait, progress, initial, demo } from './presentation';
 
@@ -36,6 +37,39 @@ async function activate(state: Disk) {
 }
 
 const lock = <T>(fn: () => Promise<T>) => navigator.locks.request('webkernel-install', fn);
+
+async function showLogReaderRecovery() {
+  const revoke = document.querySelector<HTMLButtonElement>('#revoke-log-reader');
+  const status = document.querySelector<HTMLElement>('#log-reader-status');
+  if (!revoke.hidden) return;
+  revoke.hidden = status.hidden = false;
+  revoke.disabled = true;
+  let connection: Awaited<ReturnType<typeof getDiagnosticConnection>>;
+  try {
+    connection = await invoke('diagnostics.connection');
+  } catch {
+    status.textContent = '无法读取日志扩展授权，请重新加载页面。';
+    return;
+  }
+  const describe = () => connection.reader ? '当前获准扩展 ' + connection.reader : '当前没有日志扩展授权';
+  status.textContent = describe();
+  revoke.disabled = !connection.reader;
+  revoke.onclick = async () => {
+    revoke.disabled = true;
+    try {
+      const result = await invoke<Awaited<ReturnType<typeof setDiagnosticReader>>>('diagnostics.authorize', {
+        value: { reader: '', revision: connection.revision },
+      });
+      connection = result;
+      status.textContent = result.updated ? '已撤销日志扩展授权' : '授权已更改，请核对后重试。' + describe();
+    } catch (error) {
+      status.textContent = '无法撤销日志扩展授权。' + error.message;
+    } finally {
+      revoke.disabled = !connection.reader;
+    }
+  };
+}
+
 async function boot(manual?: File) {
   initial();
   reset.disabled = start.disabled = true;
@@ -66,6 +100,7 @@ async function boot(manual?: File) {
   } catch (error) {
     progress(bar.value, error.message, true);
     reset.disabled = start.disabled = false;
+    void showLogReaderRecovery();
   }
 }
 
@@ -82,5 +117,8 @@ else {
     if (selected) void boot(selected);
   };
   if (location.hash !== '#recovery') void boot();
-  else progress(0, '恢复模式 · 可重新启动或安装本地签名镜像');
+  else {
+    progress(0, '恢复模式 · 可重新启动或安装本地签名镜像');
+    void showLogReaderRecovery();
+  }
 }

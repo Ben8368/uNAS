@@ -7,12 +7,16 @@ type Diagnostic = {
   durationMs?: number;
 };
 
-export async function recordDiagnostic(entry: Diagnostic) {
-  if (!(globalThis as any).webKernel) return;
-  try {
+let pending = Promise.resolve();
+let queued = 0;
+
+export function recordDiagnostic(entry: Diagnostic): void {
+  if (!(globalThis as any).webKernel || queued >= 300) return;
+  queued++;
+  pending = pending.then(async () => {
     const { writeDiagnostic } = await import('./boot');
     await writeDiagnostic(entry);
-  } catch {
+  }).catch(() => {
     console.warn('诊断日志写入失败');
-  }
+  }).finally(() => { queued--; });
 }

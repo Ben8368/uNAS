@@ -35,7 +35,7 @@ export async function findCovers(place: string, settings: Settings, signal: Abor
   const addresses = searchAddresses(place);
   let id: number | undefined;
   let code: Parameters<typeof recordDiagnostic>[0]['code'] = 'driver-check';
-  await recordDiagnostic({ module, event: 'search-started', level: 'normal' });
+  recordDiagnostic({ module, event: 'search-started', level: 'normal' });
   try {
     const current = await resolveSearchDriver();
     signal.throwIfAborted();
@@ -62,7 +62,7 @@ export async function findCovers(place: string, settings: Settings, signal: Abor
         const response = await readSearchResponse(id, documentId);
         if (!response) return { timeoutError: new SiteAdapterError('xhs-adapter', '未能获取当前关键词的搜索响应。') };
         code = 'response-invalid';
-        await recordDiagnostic({ module, event: 'search-response', level: response.status === 200 ? 'normal' : 'warning', status: response.status });
+        recordDiagnostic({ module, event: 'search-response', level: response.status === 200 ? 'normal' : 'warning', status: response.status });
         items = parseSearchResponse(response);
       }
       code = 'cover-link-mismatch';
@@ -70,10 +70,10 @@ export async function findCovers(place: string, settings: Settings, signal: Abor
       if (covers.length !== 5) return { timeoutError: new SiteAdapterError('xhs-adapter', '无法将搜索结果与五条笔记链接对应。') };
       return { value: covers };
     }, Date.now() + 45_000, '小红书图片搜索', signal);
-    await recordDiagnostic({ module, event: 'search-completed', level: 'normal', durationMs: duration() });
+    recordDiagnostic({ module, event: 'search-completed', level: 'normal', durationMs: duration() });
     return covers;
   } catch (error) {
-    if (!signal.aborted) await recordDiagnostic({ module, event: 'search-failed', level: 'error', code, durationMs: duration() });
+    if (!signal.aborted) recordDiagnostic({ module, event: 'search-failed', level: 'error', code, durationMs: duration() });
     throw error;
   } finally {
     // 只关闭仍由任务持有的原搜索页。

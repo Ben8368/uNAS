@@ -216,7 +216,7 @@ export function createLocationController(store: QueueStore, schedule: (active: b
       queue.nextAt = 0;
       await saveQueue(queue);
       if (appId && item)
-        await recordDiagnostic({ module: appId, event: 'task-failed', level: 'error' });
+        recordDiagnostic({ module: appId, event: 'task-failed', level: 'error' });
     });
   }
 

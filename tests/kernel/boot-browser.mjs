@@ -384,11 +384,33 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
   await appWindow.getByLabel('附加要求').fill("John's");
   await addPlaces.click();
   await appWindow.getByLabel('物料来源').selectOption('xhs-adapter');
-  await appWindow.getByText('收集物料').click();
-  await appWindow.locator('summary').filter({ hasText: 'St. · 完成' }).waitFor({ timeout: 15000 }).catch(async error => {
-    await appWindow.locator('summary').filter({ hasText: 'St. · 失败' }).click({ timeout: 1500 }).catch(() => {});
-    throw new Error(await appWindow.innerText(), { cause: error });
+  await sw.evaluate(() => {
+    const set = chrome.storage.local.set.bind(chrome.storage.local);
+    const stalled = new Promise(resolve => {
+      globalThis.releaseDiagnosticWrite = () => {
+        chrome.storage.local.set = set;
+        resolve();
+      };
+    });
+    chrome.storage.local.set = async values => {
+      if (Object.hasOwn(values, 'webkernel:diagnostics:v1')) {
+        globalThis.diagnosticWriteWaiting = true;
+        await stalled;
+      }
+      return set(values);
+    };
   });
+  try {
+    await appWindow.getByText('收集物料').click();
+    await appWindow.locator('summary').filter({ hasText: 'St. · 完成' }).waitFor({ timeout: 15000 }).catch(async error => {
+      await appWindow.locator('summary').filter({ hasText: 'St. · 失败' }).click({ timeout: 1500 }).catch(() => {});
+      throw new Error(await appWindow.innerText(), { cause: error });
+    });
+    assert.ok(await sw.evaluate(() => globalThis.diagnosticWriteWaiting));
+    assert.ok(!context.pages().some(tab => tab.url().startsWith('https://www.xiaohongshu.com/')));
+  } finally {
+    await sw.evaluate(() => globalThis.releaseDiagnosticWrite());
+  }
   await frame.getByRole('button', { name: '显示桌面' }).click();
   await frame.locator('#desktop-system-logs').click();
   await logs.getByText('已匹配五张图文封面', { exact: false }).waitFor();
@@ -414,16 +436,51 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
   assert.equal(csv.suggestedFilename(), 'unas-logs.csv');
   assert.match(await readFile(await csv.path(), 'utf8'), /已匹配五张图文封面/);
   await csv.delete();
+  await sw.evaluate(async () => {
+    const key = 'webkernel:diagnostics:v1';
+    const { [key]: { sequence } } = await chrome.storage.local.get(key);
+    const entries = Array.from({ length: 300 }, (_, index) => ({
+      sequence: sequence + index + 1,
+      module: 'location-check',
+      event: 'task-failed',
+      level: 'error',
+      at: Date.now(),
+    }));
+    await chrome.storage.local.set({ [key]: { sequence: entries.at(-1).sequence, entries } });
+  });
+  await logs.getByRole('button', { name: '刷新日志' }).click();
+  await logs.getByText('暂无符合条件的日志').waitFor();
+  assert.equal(await moduleFilter.inputValue(), 'xhs-adapter');
+  await moduleFilter.selectOption('all');
+  await logs.getByText('共 300 项').waitFor();
   const earlierDownloads = await sw.evaluate(async () => (await chrome.downloads.search({})).length);
   await logs.getByRole('button', { name: '清空' }).click();
   await logs.getByRole('button', { name: '确认清空' }).click();
   await logs.getByText('暂无日志', { exact: true }).waitFor();
   assert.deepEqual(await readLogs(), { ok: true, entries: [] });
+  const recovery = await context.newPage();
+  await recovery.goto(url + '#recovery');
+  await recovery.getByText('当前获准扩展 ' + readerId, { exact: true }).waitFor();
+  await page.bringToFront();
   await logs.getByRole('button', { name: '更多' }).click();
   await logs.getByRole('button', { name: '扩展连接' }).click();
   await logs.getByRole('button', { name: '撤销授权' }).click();
+  await logs.getByRole('button', { name: '关闭', exact: true }).and(logs.locator('button:enabled')).waitFor();
   await logs.locator('button:disabled').filter({ hasText: '撤销授权' }).waitFor();
   assert.deepEqual(await readLogs(), { ok: false, error: 'not-authorized' });
+  await logs.getByLabel('获准读取日志的扩展 ID').fill(readerId);
+  await logs.getByRole('button', { name: '保存授权' }).click();
+  await logs.locator('button:enabled').filter({ hasText: '撤销授权' }).waitFor();
+  await recovery.bringToFront();
+  const recoveryRevoke = recovery.getByRole('button', { name: '撤销日志扩展授权' });
+  await recoveryRevoke.click();
+  await recovery.getByText(/授权已更改，请核对后重试/).waitFor();
+  assert.deepEqual(await readLogs(), { ok: true, entries: [] });
+  await recoveryRevoke.click();
+  await recovery.getByText('已撤销日志扩展授权', { exact: true }).waitFor();
+  assert.deepEqual(await readLogs(), { ok: false, error: 'not-authorized' });
+  await recovery.close();
+  await page.bringToFront();
   await logs.getByRole('button', { name: '关闭日志' }).click();
   await frame.getByRole('button', { name: '切换到AutoOAI', exact: true }).click();
   await reader.close();

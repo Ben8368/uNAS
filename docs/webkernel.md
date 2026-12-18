@@ -63,6 +63,8 @@ npm run build:kernel
 
 通过「更多 → 扩展连接」，填写获准读取日志的 Chrome 扩展 ID。授权保存在当前配置中，每次读取都会重新检查。调用方从自己的扩展页面或后台服务发送只读消息，撤销授权后调用会被拒绝。
 
+WebOS 无法启动或回退到没有「日志」的版本时，可在 WebKernel 恢复页（`chrome-extension://<扩展 ID>/workspace.html#recovery`）点击「撤销日志扩展授权」。恢复页显示当前授权的扩展 ID，发现授权已在其他窗口更改时会要求重新核对。
+
 ```js
 const result = await chrome.runtime.sendMessage(webKernelExtensionId, {
   type: 'unas.logs.read.v1',

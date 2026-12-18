@@ -100,8 +100,8 @@ export async function executePlace(job: Job, settings: Settings, save: Checkpoin
         case 'read-images': {
           await save({ phase: 'images' });
           for (const [index, cover] of job.sources.entries()) {
-            let image = await readImage(cover, index, signal).catch(async error => {
-              if (!signal.aborted) await recordDiagnostic({ module: search.id, event: 'image-read-failed', level: 'error', code: 'image-download' });
+            let image = await readImage(cover, index, signal).catch(error => {
+              if (!signal.aborted) recordDiagnostic({ module: search.id, event: 'image-read-failed', level: 'error', code: 'image-download' });
               throw error;
             });
             if (generation) { image = await generationImage(image, index); generationImages.push(image); }
