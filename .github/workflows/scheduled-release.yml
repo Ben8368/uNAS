@@ -58,6 +58,7 @@ jobs:
       contents: write
     outputs:
       issued-at: ${{ steps.release.outputs.issued-at }}
+      source-sha: ${{ steps.release.outputs.source-sha }}
     steps:
       - id: release
         name: 创建日期 Release
@@ -67,6 +68,7 @@ jobs:
         run: |
           set -euo pipefail
           releases="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100")"
+          source_sha="$GITHUB_SHA"
           if jq -e --arg tag "$TAG" 'any(.[][]; .tag_name == $tag)' <<<"$releases" >/dev/null; then
             release_json="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG")"
             jq -e '(.draft == false) and (.prerelease == false) and ([.assets[].name] | index("release-ready.json") == null)' <<<"$release_json" >/dev/null || {
@@ -74,7 +76,9 @@ jobs:
               exit 1
             }
             prior_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)"
-            if [[ "$prior_sha" != "$GITHUB_SHA" ]]; then
+            if (( $(jq '.assets | length' <<<"$release_json") > 0 )); then
+              source_sha="$prior_sha"
+            elif [[ "$prior_sha" != "$GITHUB_SHA" ]]; then
               comparison="$(gh api "repos/$GITHUB_REPOSITORY/compare/$prior_sha...$GITHUB_SHA" --jq .status)"
               [[ "$comparison" == ahead ]] || {
                 echo "日期 Release $TAG 的提交不是当前 main 的祖先。" >&2
@@ -86,10 +90,11 @@ jobs:
           else
             gh release create "$TAG" --target "$GITHUB_SHA" --title "uNAS $TAG" --notes "源码提交 $GITHUB_SHA" --latest=false
           fi
-          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" == "$GITHUB_SHA" ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" == "$source_sha" ]]
           issued="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .published_at)"
           node -e 'if (!Number.isFinite(Date.parse(process.argv[1]))) process.exit(1)' "$issued"
           echo "issued-at=$issued" >> "$GITHUB_OUTPUT"
+          echo "source-sha=$source_sha" >> "$GITHUB_OUTPUT"
 
   app:
     needs: [plan, prepare]
@@ -100,6 +105,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.prepare.outputs.source-sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -137,6 +143,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.prepare.outputs.source-sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -177,6 +184,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.prepare.outputs.source-sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -192,6 +200,7 @@ jobs:
         env:
           SYSTEM_SIGNING_PRIVATE_KEY_B64: ${{ secrets.SYSTEM_SIGNING_PRIVATE_KEY_B64 }}
           SYSTEM_PUBLIC_KEY_B64: ${{ vars.SYSTEM_PUBLIC_KEY_B64 }}
+          CORE_DRIVER_PUBLIC_KEY_B64: ${{ vars.CORE_DRIVER_PUBLIC_KEY_B64 }}
           SYSTEM_REVOKED_SHA256: ${{ vars.SYSTEM_REVOKED_SHA256 }}
           RELEASE_TAG: ${{ needs.plan.outputs.tag }}
           BUNDLE_ISSUED_AT: ${{ needs.prepare.outputs.issued-at }}
@@ -216,6 +225,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.prepare.outputs.source-sha }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -267,7 +277,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.prepare.outputs.source-sha }}
           persist-credentials: false
       - name: 登记 WebKernel 日期 Release
         env:

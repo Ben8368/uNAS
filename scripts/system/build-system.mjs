@@ -15,6 +15,7 @@ const spki = (key) => createPublicKey(key).export({ type: 'spki', format: 'der' 
 export async function compileSystem() {
   const work = await mkdtemp(join(root, 'dist-tmp-'));
   try {
+    const releaseSourceConfig = await readFile(join(root, 'kernel/release-source.json'), 'utf8');
     await compose(work, 1, { instances: 1, appDirectory: 1 });
     const apps = await discoverApps();
     const modules = apps.map(
@@ -80,7 +81,11 @@ export async function compileSystem() {
       target: 'chrome120',
       format: 'iife',
       jsx: 'automatic',
-      define: { 'process.env.NODE_ENV': '"production"' },
+      define: {
+        'process.env.NODE_ENV': '"production"',
+        __CORE_DRIVER_PUBLIC_KEY_B64__: JSON.stringify(process.env.CORE_DRIVER_PUBLIC_KEY_B64 || ''),
+        __RELEASE_SOURCE_CONFIG__: JSON.stringify(releaseSourceConfig),
+      },
       alias: { '@os': root, '@product': join(work, 'generated'), '@webos': join(root, 'packages') },
       plugins: [
         {
@@ -188,6 +193,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   let key,
     issued = Date.now();
   if (release) {
+    if (!process.env.CORE_DRIVER_PUBLIC_KEY_B64) throw new Error('正式 WebOS 构建需要 CORE_DRIVER_PUBLIC_KEY_B64。');
     const event = JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH));
     const item = event.release;
     issued = Date.parse(item?.published_at);

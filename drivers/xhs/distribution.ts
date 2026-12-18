@@ -1,9 +1,8 @@
 import { localStorageArea, type StorageChange } from '@kernel/browser'
-import { downloadSignedFile, sha256, verifySignedDocument } from '@kernel/signatures';
-import { releaseSource } from '@kernel/releases';
+import { createReleaseSource, downloadSignedFile, sha256, verifySignedDocument } from '../../packages/runtime-sdk/distribution';
 
 declare const __CORE_DRIVER_PUBLIC_KEY_B64__: string;
-const catalogUrl = releaseSource.index('registry/drivers.json');
+declare const __RELEASE_SOURCE_CONFIG__: string;
 const keyId = 'core-driver-v1';
 const id = 'xhs-search';
 const storageKey = 'autoOaiDriverCatalogV1';
@@ -51,10 +50,14 @@ export async function verifySearchDriver(text: string, key: string, identity: Dr
   return { identity, expires, card, cover };
 }
 
-export async function resolveSearchDriver(): Promise<SearchDriver | undefined> {
+export async function resolveSearchDriver(): Promise<SearchDriver> {
   const key = typeof __CORE_DRIVER_PUBLIC_KEY_B64__ === 'undefined' ? '' : __CORE_DRIVER_PUBLIC_KEY_B64__;
-  if (!key) return undefined;
-  const catalogText = await downloadSignedFile(catalogUrl, 24 * 1024, true, '签名驱动目录暂不可用。');
+  if (!key) throw new Error('缺少小红书驱动目录验签公钥，已停止搜索。');
+  const config = typeof __RELEASE_SOURCE_CONFIG__ === 'undefined' ? '' : __RELEASE_SOURCE_CONFIG__;
+  if (!config) throw new Error('缺少可信发行源配置，已停止搜索。');
+  const releaseSource = createReleaseSource(JSON.parse(config));
+  const catalogUrl = releaseSource.index('registry/drivers.json');
+  const catalogText = await downloadSignedFile(catalogUrl, 24 * 1024, true, '签名驱动目录暂不可用。', releaseSource.acceptsAsset);
   const { fence, driver } = await verifyDriverCatalog(catalogText, key);
   await navigator.locks.request(storageKey, async () => {
     const result = await localStorageArea.get(storageKey);
@@ -67,7 +70,7 @@ export async function resolveSearchDriver(): Promise<SearchDriver | undefined> {
   });
   if (!driver || !fence.enabled) throw new Error('没有可用的签名小红书驱动。');
   const text = await downloadSignedFile(releaseSource.asset(fence.releaseTag || `driver-${id}-v${driver.version}`, fence.releaseTag ? `driver-${id}-v${driver.version}.json` : 'driver.json'), 8192, false,
-    '签名驱动下载失败或来源无效。');
+    '签名驱动下载失败或来源无效。', releaseSource.acceptsAsset);
   return verifySearchDriver(text, key, driver, fence.expires);
 }
 

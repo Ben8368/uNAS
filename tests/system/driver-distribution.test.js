@@ -40,6 +40,13 @@ test('newly revoked drivers fail closed and catalog rollback cannot restore them
   let index = envelope(document);
   const globals = {
     __CORE_DRIVER_PUBLIC_KEY_B64__: key,
+    __RELEASE_SOURCE_CONFIG__: JSON.stringify({
+      schemaVersion: 1,
+      repository: 'Ben8368/uNAS',
+      branch: 'main',
+      extensionRepository: 'Ben8368/uNAS',
+      pagesBase: 'https://ben8368.github.io/uNAS/',
+    }),
     chrome: { storage: { local: {
       async get() { return storage; },
       async set(next) { storage = next; },
@@ -48,7 +55,7 @@ test('newly revoked drivers fail closed and catalog rollback cannot restore them
   };
   for (const [name, value] of Object.entries(globals)) {
     const original = Object.getOwnPropertyDescriptor(globalThis, name);
-    Object.defineProperty(globalThis, name, { configurable: true, value });
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
     t.after(() => {
       if (original) Object.defineProperty(globalThis, name, original);
       else delete globalThis[name];
@@ -68,4 +75,22 @@ test('newly revoked drivers fail closed and catalog rollback cannot restore them
   await assert.rejects(resolveSearchDriver(), /回退/);
   index = envelope({ ...document, sequence: 3 });
   await assert.rejects(resolveSearchDriver(), /撤销记录被移除/);
+});
+
+test('search stops when the driver trust key or release source is missing', async t => {
+  const globals = {
+    __CORE_DRIVER_PUBLIC_KEY_B64__: undefined,
+    __RELEASE_SOURCE_CONFIG__: undefined,
+  };
+  for (const [name, value] of Object.entries(globals)) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, name, original);
+      else delete globalThis[name];
+    });
+  }
+  await assert.rejects(resolveSearchDriver(), /缺少小红书驱动目录验签公钥/);
+  globalThis.__CORE_DRIVER_PUBLIC_KEY_B64__ = key;
+  await assert.rejects(resolveSearchDriver(), /缺少可信发行源配置/);
 });

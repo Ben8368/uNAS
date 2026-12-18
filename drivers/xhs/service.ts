@@ -30,9 +30,9 @@ export async function findCovers(place: string, settings: Settings, signal: Abor
   signal.throwIfAborted();
   const current = await resolveSearchDriver();
   signal.throwIfAborted();
-  if (current) await requireCurrentSearchDriver(current);
-  const card = settings.card === selectors.card ? current?.card ?? adapter.card : settings.card;
-  const cover = settings.cover === selectors.cover ? current?.cover ?? adapter.cover : settings.cover;
+  await requireCurrentSearchDriver(current);
+  const card = settings.card === selectors.card ? current.card : settings.card;
+  const cover = settings.cover === selectors.cover ? current.cover : settings.cover;
   const addresses = searchAddresses(place);
   const { openSearchPage, readSearchResponse } = await import('@webos/runtime-sdk/boot');
   const { id } = await openSearchPage(addresses[0], searchEndpoint, addresses);
