@@ -24,7 +24,7 @@ function envelope(document, key) {
 }
 
 export async function buildDriverDistribution({
-  key, sequence, output, now = Date.now(), revokedDigests = [], previousCatalogSha256 = null,
+  key, sequence, output, now = Date.now(), revokedDigests = [], previousCatalogSha256 = null, releaseTag,
 }) {
   if (key.asymmetricKeyType !== 'rsa' || !Number.isSafeInteger(sequence) || sequence < 1) {
     throw new Error('An RSA driver key and positive catalog sequence are required.');
@@ -43,11 +43,11 @@ export async function buildDriverDistribution({
   }
   const asset = envelope({ type: 'site-driver', schemaVersion: 1, id, version,
     origin: definition.origin, operation: definition.operation, selectors: { card: selectors.card, cover: selectors.cover } }, key);
-  const driver = { id, version, sha256: sha256(asset) };
+  const driver = { id, version, sha256: sha256(asset), ...(releaseTag && { releaseTag, assetName: `driver-${id}-v${version}.json` }) };
   const catalog = envelope({
     type: 'driver-catalog', schemaVersion: 1, sequence,
     issuedAt: new Date(now).toISOString(), expiresAt: new Date(now + lifetime).toISOString(),
-    previousCatalogSha256, driver: revokedDigests.includes(driver.sha256) ? null : driver, revokedDigests,
+    previousCatalogSha256, releaseTag, driver: revokedDigests.includes(driver.sha256) ? null : driver, revokedDigests,
   }, key);
   const tag = `driver-${id}-v${version}`;
   const directory = join(output, tag);
@@ -65,10 +65,16 @@ export function readDriverCatalog(text, publicKey) {
   }
   const catalog = JSON.parse(body);
   const { driver, revokedDigests } = catalog;
+  const invalidDriver = driver !== null && (
+    driver?.id !== id || typeof driver.version !== 'string' || !versionPattern.test(driver.version)
+      || !isDigest(driver.sha256) || revokedDigests.includes(driver.sha256)
+      || driver.releaseTag !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(driver.releaseTag)
+      || driver.assetName !== undefined && driver.assetName !== `driver-${id}-v${driver.version}.json`
+  );
   if (catalog.type !== 'driver-catalog' || catalog.schemaVersion !== 1 || !Number.isSafeInteger(catalog.sequence)
     || catalog.sequence < 1 || !validRevocations(revokedDigests)
-    || (driver !== null && (driver?.id !== id || typeof driver.version !== 'string' || !versionPattern.test(driver.version)
-      || !isDigest(driver.sha256) || revokedDigests.includes(driver.sha256)))) {
+    || catalog.releaseTag !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(catalog.releaseTag)
+    || invalidDriver) {
     throw new Error('Invalid driver catalog.');
   }
   return catalog;
@@ -92,11 +98,15 @@ export async function buildNextDriverDistribution(options, published) {
   if (!(options.sequence > prior.sequence)) throw new Error('The new driver catalog sequence must exceed the published sequence.');
   const requested = options.revokedDigests ?? [];
   if (!Array.isArray(requested)) throw new Error('A JSON list of revoked driver digests is required.');
-  return buildDriverDistribution({
+  const result = await buildDriverDistribution({
     ...options,
     previousCatalogSha256: published === undefined ? null : sha256(published),
     revokedDigests: [...new Set([...prior.revokedDigests, ...requested])],
   });
+  if (prior.driver?.version === result.driver.version && prior.driver.sha256 !== result.driver.sha256) {
+    throw new Error('已发布驱动的相同版本不能改变字节，请升级驱动版本。');
+  }
+  return result;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -106,12 +116,19 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const publicKey = createPublicKey(key);
   if (process.argv.includes('--release')) assertReleasePublicKey(publicKey, 'CORE_DRIVER_PUBLIC_KEY_B64');
   const baseline = process.env.PUBLISHED_DRIVER_CATALOG;
-  const published = await readFile(baseline ?? new URL('../../registry/drivers.json', import.meta.url)).catch(error => {
-    if (baseline || error.code !== 'ENOENT') throw error;
+  let published;
+  if (baseline) {
+    const bytes = await readFile(baseline);
+    if (bytes.length) published = bytes;
+  }
+  if (!published) published = await readFile(new URL('../../registry/drivers.json', import.meta.url)).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
   });
-  const sequence = Number(process.env.DRIVER_CATALOG_SEQUENCE);
+  const sequence = process.env.RELEASE_TAG && process.env.DRIVER_CATALOG_SEQUENCE === undefined
+    ? readDriverCatalog(published, publicKey).sequence + 1 : Number(process.env.DRIVER_CATALOG_SEQUENCE);
   const { tag, driver } = await buildNextDriverDistribution({
-    key, sequence,
+    key, sequence, releaseTag: process.env.RELEASE_TAG,
+    now: process.env.BUNDLE_ISSUED_AT ? Date.parse(process.env.BUNDLE_ISSUED_AT) : undefined,
     revokedDigests: JSON.parse(process.env.DRIVER_CATALOG_REVOKED_DIGESTS || '[]'), output: 'dist/drivers',
   }, published);
   await reportRelease({

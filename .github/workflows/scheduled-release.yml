@@ -8,115 +8,85 @@ on:
 permissions:
   contents: read
 
+env:
+  GH_REPO: ${{ github.repository }}
+
 concurrency:
-  group: unas-scheduled-${{ github.ref }}
+  group: unas-scheduled-main
   cancel-in-progress: false
 
 jobs:
-  verify:
+  plan:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      system: ${{ steps.plan.outputs.system }}
+      kernel: ${{ steps.plan.outputs.kernel }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22.24.0'
-          package-manager-cache: false
-      - run: npm ci
-      - run: npm test
-      - run: npm run typecheck
-
-  packages:
-    needs: verify
-    strategy:
-      matrix:
-        kind: [app, driver]
-    environment: ${{ matrix.kind }}-release
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22.24.0'
-          package-manager-cache: false
-      - run: npm ci
-      - name: 读取签名目录及撤销记录
-        env:
-          GH_TOKEN: ${{ github.token }}
-          KIND: ${{ matrix.kind }}
-        run: |
-          if [[ "$KIND" == app ]]; then
-            gh release download apps-stable --pattern catalog.json --output baseline.json
-          else
-            gh release download drivers-stable --pattern drivers.json --output baseline.json
-          fi
-      - if: matrix.kind == 'app'
-        run: node scripts/system/build-bundle.mjs app
-        env:
-          CORE_APP_SIGNING_PRIVATE_KEY_B64: ${{ secrets.CORE_APP_SIGNING_PRIVATE_KEY_B64 }}
-          CORE_APP_PUBLIC_KEY_B64: ${{ vars.CORE_APP_PUBLIC_KEY_B64 }}
-          CORE_APP_PREVIOUS_PUBLIC_KEY_B64: ${{ vars.CORE_APP_PREVIOUS_PUBLIC_KEY_B64 }}
-      - if: matrix.kind == 'driver'
-        run: node scripts/system/build-bundle.mjs driver
-        env:
-          CORE_DRIVER_SIGNING_PRIVATE_KEY_B64: ${{ secrets.CORE_DRIVER_SIGNING_PRIVATE_KEY_B64 }}
-          CORE_DRIVER_PUBLIC_KEY_B64: ${{ vars.CORE_DRIVER_PUBLIC_KEY_B64 }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: bundle-${{ matrix.kind }}
-          path: dist/bundle/
-          if-no-files-found: error
-          overwrite: true
-
-  # system-release 只允许 os-v* 标签。此分支只交回 PAT，不创建第二个 Release。
-  system:
-    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/os-vbundle-')
-    runs-on: ubuntu-latest
-    environment: system-release
-    steps:
-      - name: 核对系统构建标签及来源
+      - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF_NAME" =~ ^os-vbundle-([0-9]{4}-[0-9]{2}-[0-9]{2})$ ]]
-          echo "BUNDLE_ISSUED_AT=${BASH_REMATCH[1]}T00:00:00+08:00" >> "$GITHUB_ENV"
-          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq '.status')"
-          [[ "$status" == ahead || "$status" == identical ]]
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22.24.0'
-          package-manager-cache: false
-      - run: npm ci
-      - run: gh release download os-stable --pattern channel.json --output baseline.json
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - run: node scripts/system/build-bundle.mjs system
-        env:
-          SYSTEM_SIGNING_PRIVATE_KEY_B64: ${{ secrets.SYSTEM_SIGNING_PRIVATE_KEY_B64 }}
-          SYSTEM_PUBLIC_KEY_B64: ${{ vars.SYSTEM_PUBLIC_KEY_B64 }}
-          SYSTEM_REVOKED_SHA256: ${{ vars.SYSTEM_REVOKED_SHA256 }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: bundle-system
-          path: dist/bundle/*.pat
-          if-no-files-found: error
-          overwrite: true
+          CREATED_AT="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)"
+          export CREATED_AT
+          plan="$(node --input-type=module -e '
+            import { planRelease } from "./scripts/release-plan.mjs";
+            import { datedPublications, distributionRepository, listReleases, uploadedAsset } from "./scripts/system/release-metadata.mjs";
+            const plan = planRelease(process.env.CREATED_AT);
+            const releases = datedPublications(listReleases(distributionRepository));
+            const predecessor = releases.filter(release => release.tag_name < plan.tag);
+            if (releases.some(release => release.tag_name > plan.tag)) throw new Error("已有更新的日期 Release。");
+            plan.systemCadence ||= !predecessor.some(release => uploadedAsset(release, "channel.json"));
+            console.log(JSON.stringify(plan));
+          ')"
+          echo "tag=$(jq -r .tag <<<"$plan")" >> "$GITHUB_OUTPUT"
+          echo "system=$(jq -r .systemCadence <<<"$plan")" >> "$GITHUB_OUTPUT"
+          echo "kernel=$(jq -r .kernelCadence <<<"$plan")" >> "$GITHUB_OUTPUT"
 
-  publish:
-    needs: packages
+  prepare:
+    needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 45
     permissions:
       contents: write
-      actions: write
+    outputs:
+      issued-at: ${{ steps.release.outputs.issued-at }}
+    steps:
+      - id: release
+        name: 创建日期 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          releases="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100")"
+          if jq -e --arg tag "$TAG" 'any(.[][]; .tag_name == $tag)' <<<"$releases" >/dev/null; then
+            target="$(gh release view "$TAG" --json targetCommitish,isDraft,isPrerelease --jq '.targetCommitish + " " + (.isDraft|tostring) + " " + (.isPrerelease|tostring)')"
+            [[ "$target" == "$GITHUB_SHA false false" ]] || {
+              echo "日期 Release $TAG 已存在但不是当前 main 提交的公开 Release。" >&2
+              exit 1
+            }
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "uNAS $TAG" --notes "源码提交 $GITHUB_SHA" --latest=false
+          fi
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" == "$GITHUB_SHA" ]]
+          issued="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .published_at)"
+          node -e 'if (!Number.isFinite(Date.parse(process.argv[1]))) process.exit(1)' "$issued"
+          echo "issued-at=$issued" >> "$GITHUB_OUTPUT"
+
+  app:
+    needs: [plan, prepare]
+    runs-on: ubuntu-latest
+    environment: app-release
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -125,11 +95,251 @@ jobs:
         with:
           node-version: '22.24.0'
           package-manager-cache: false
-      - name: 汇总签名包并发布
+      - run: npm ci
+      - name: 读取上一份应用目录
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: node scripts/publish-date-assets.mjs baseline "$TAG" catalog.json
+      - name: 构建并上传应用
+        env:
+          CORE_APP_SIGNING_PRIVATE_KEY_B64: ${{ secrets.CORE_APP_SIGNING_PRIVATE_KEY_B64 }}
           CORE_APP_PUBLIC_KEY_B64: ${{ vars.CORE_APP_PUBLIC_KEY_B64 }}
           CORE_APP_PREVIOUS_PUBLIC_KEY_B64: ${{ vars.CORE_APP_PREVIOUS_PUBLIC_KEY_B64 }}
+          PUBLISHED_APP_CATALOG: ${{ github.workspace }}/baseline.json
+          BUNDLE_ISSUED_AT: ${{ needs.prepare.outputs.issued-at }}
+          APP_CATALOG_REVOKED_DIGESTS: ${{ vars.APP_CATALOG_REVOKED_DIGESTS || '[]' }}
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          node scripts/system/build-app-distribution.mjs --release
+          mapfile -t packages < <(find dist/apps -type f -name '*.wpk' | sort)
+          node scripts/publish-date-assets.mjs upload "$TAG" "${packages[@]}" dist/apps/catalog.json
+
+  driver:
+    needs: [plan, prepare]
+    runs-on: ubuntu-latest
+    environment: driver-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.24.0'
+          package-manager-cache: false
+      - run: npm ci
+      - name: 读取上一份驱动目录
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: node scripts/publish-date-assets.mjs baseline "$TAG" drivers.json
+      - name: 构建并上传驱动
+        env:
+          CORE_DRIVER_SIGNING_PRIVATE_KEY_B64: ${{ secrets.CORE_DRIVER_SIGNING_PRIVATE_KEY_B64 }}
           CORE_DRIVER_PUBLIC_KEY_B64: ${{ vars.CORE_DRIVER_PUBLIC_KEY_B64 }}
+          PUBLISHED_DRIVER_CATALOG: ${{ github.workspace }}/baseline.json
+          BUNDLE_ISSUED_AT: ${{ needs.prepare.outputs.issued-at }}
+          DRIVER_CATALOG_REVOKED_DIGESTS: ${{ vars.DRIVER_CATALOG_REVOKED_DIGESTS || '[]' }}
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          node scripts/system/build-driver-distribution.mjs --release
+          for source in dist/drivers/driver-*/driver.json; do
+            tag="$(basename "$(dirname "$source")")"
+            cp "$source" "dist/drivers/$tag.json"
+          done
+          node scripts/publish-date-assets.mjs upload "$TAG" dist/drivers/driver-*.json dist/drivers/drivers.json
+
+  system:
+    needs: [plan, prepare]
+    if: needs.plan.outputs.system == 'true'
+    runs-on: ubuntu-latest
+    environment: system-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.24.0'
+          package-manager-cache: false
+      - run: npm ci
+      - name: 读取上一份系统通道
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: node scripts/publish-date-assets.mjs baseline "$TAG" channel.json
+      - name: 构建并上传 WebOS
+        env:
+          SYSTEM_SIGNING_PRIVATE_KEY_B64: ${{ secrets.SYSTEM_SIGNING_PRIVATE_KEY_B64 }}
           SYSTEM_PUBLIC_KEY_B64: ${{ vars.SYSTEM_PUBLIC_KEY_B64 }}
-        run: node scripts/scheduled-release.mjs
+          SYSTEM_REVOKED_SHA256: ${{ vars.SYSTEM_REVOKED_SHA256 }}
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+          BUNDLE_ISSUED_AT: ${{ needs.prepare.outputs.issued-at }}
+          SYSTEM_PATCH_BASE: baseline.pat
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          node scripts/system/build-bundle.mjs system
+          shopt -s nullglob
+          node scripts/publish-date-assets.mjs upload "$TAG" dist/bundle/WebOS-*.pat dist/bundle/from-*.patch dist/bundle/channel.json
+
+  kernel:
+    needs: [plan, prepare]
+    if: needs.plan.outputs.kernel == 'true'
+    runs-on: windows-latest
+    environment: kernel-release
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.24.0'
+          package-manager-cache: false
+      - run: npm ci
+      - id: version
+        name: 分配并核对 WebKernel 版本
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $release = "$env:RUNNER_TEMP/release.json"
+          $config = "$env:RUNNER_TEMP/config.json"
+          gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$env:TAG" | Set-Content -LiteralPath $release -Encoding utf8NoBOM
+          gh api "repos/$env:GITHUB_REPOSITORY/contents/registry/runtime-config.json?ref=main" -H "Accept: application/vnd.github.raw+json" |
+            Set-Content -LiteralPath $config -Encoding utf8NoBOM
+          $version = node scripts/register-kernel-release.mjs $config $release --prepare
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "KERNEL_RELEASE_PATH=$release" >> $env:GITHUB_ENV
+      - name: 构建并上传 WebKernel
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+          SCHEDULED_RELEASE: 'true'
+          CORE_APP_PUBLIC_KEY_B64: ${{ vars.CORE_APP_PUBLIC_KEY_B64 }}
+          CORE_APP_ROTATION_PUBLIC_KEY_B64: ${{ vars.CORE_APP_ROTATION_PUBLIC_KEY_B64 }}
+          SYSTEM_PUBLIC_KEY_B64: ${{ vars.SYSTEM_PUBLIC_KEY_B64 }}
+          CORE_RUNTIME_PUBLIC_KEY_B64: ${{ vars.CORE_RUNTIME_PUBLIC_KEY_B64 }}
+          CORE_RUNTIME_ROTATION_PUBLIC_KEY_B64: ${{ vars.CORE_RUNTIME_ROTATION_PUBLIC_KEY_B64 }}
+          CORE_DRIVER_PUBLIC_KEY_B64: ${{ vars.CORE_DRIVER_PUBLIC_KEY_B64 }}
+          CHROME_EXTENSION_PUBLIC_KEY_B64: ${{ vars.CHROME_EXTENSION_PUBLIC_KEY_B64 }}
+          BUILD_SIGNING_PRIVATE_KEY_B64: ${{ secrets.BUILD_SIGNING_PRIVATE_KEY_B64 }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm run package:kernel
+          $version = (Get-Content -Raw kernel/package.json | ConvertFrom-Json).version
+          node scripts/publish-date-assets.mjs upload $env:RELEASE_TAG "dist/WebKernel-v$version.zip" "dist/WebKernel-v$version.zip.sig"
+
+  register-kernel:
+    needs: [plan, kernel]
+    if: needs.kernel.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: 登记 WebKernel 日期 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          VERSION: ${{ needs.kernel.outputs.version }}
+        run: |
+          set -euo pipefail
+          release_json="$RUNNER_TEMP/release.json"
+          config_json="$RUNNER_TEMP/runtime-config.json"
+          package_json="$RUNNER_TEMP/kernel-package.json"
+          head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$release_json"
+          gh api "repos/$GITHUB_REPOSITORY/contents/registry/runtime-config.json?ref=$head" -H 'Accept: application/vnd.github.raw+json' > "$config_json"
+          gh api "repos/$GITHUB_REPOSITORY/contents/kernel/package.json?ref=$head" -H 'Accept: application/vnd.github.raw+json' > "$package_json"
+          source_version="$(jq -r .version kernel/package.json)"
+          live_version="$(jq -r .version "$package_json")"
+          [[ "$live_version" == "$source_version" || "$live_version" == "$VERSION" ]] || {
+            echo 'main 上的内核版本已变化，请检查当前发布。' >&2
+            exit 1
+          }
+          cp "$config_json" "$config_json.prior"
+          node scripts/register-kernel-release.mjs "$config_json" "$release_json" "$VERSION"
+          if [[ "$live_version" == "$VERSION" ]] && cmp -s "$config_json" "$config_json.prior"; then
+            exit 0
+          fi
+          jq --arg version "$VERSION" '.version = $version' "$package_json" > "$package_json.updated"
+          oid="$(jq -n --arg repository "$GITHUB_REPOSITORY" --arg head "$head" \
+            --arg config "$(base64 -w0 "$config_json")" --arg package "$(base64 -w0 "$package_json.updated")" \
+            '{query:"mutation($input:CreateCommitOnBranchInput!){createCommitOnBranch(input:$input){commit{oid}}}",variables:{input:{branch:{repositoryNameWithOwner:$repository,branchName:"main"},expectedHeadOid:$head,message:{headline:"登记 WebKernel 日期 Release"},fileChanges:{additions:[{path:"registry/runtime-config.json",contents:$config},{path:"kernel/package.json",contents:$package}]}}}}' |
+            gh api graphql --input - --jq '.data.createCommitOnBranch.commit.oid')"
+          [[ "$oid" =~ ^[a-f0-9]{40}$ ]]
+
+  check:
+    needs: [plan, app, driver, system, kernel, register-kernel]
+    if: always() && needs.app.result == 'success' && needs.driver.result == 'success' && (needs.system.result == 'success' || needs.system.result == 'skipped') && (needs.kernel.result == 'success' || needs.kernel.result == 'skipped') && (needs.register-kernel.result == 'success' || needs.register-kernel.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      revision: ${{ steps.check.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: check
+        name: 核对日期 Release 资产
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          SYSTEM_REQUIRED: ${{ needs.plan.outputs.system }}
+          KERNEL_REQUIRED: ${{ needs.plan.outputs.kernel }}
+          VERSION: ${{ needs.kernel.outputs.version }}
+        run: |
+          set -euo pipefail
+          assets="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[] | select(.state == "uploaded" and .size > 0) | .name')"
+          grep -Fxq catalog.json <<<"$assets"
+          grep -Fxq drivers.json <<<"$assets"
+          if [ "$SYSTEM_REQUIRED" = true ]; then
+            grep -Fxq channel.json <<<"$assets"
+            grep -Eq '^WebOS-v[0-9]+\.[0-9]+\.[0-9]+\.pat$' <<<"$assets"
+          fi
+          if [ "$KERNEL_REQUIRED" = true ]; then
+            grep -Fxq "WebKernel-v$VERSION.zip" <<<"$assets"
+            grep -Fxq "WebKernel-v$VERSION.zip.sig" <<<"$assets"
+          fi
+          revision="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          if [ "$KERNEL_REQUIRED" = true ]; then
+            gh api "repos/$GITHUB_REPOSITORY/contents/registry/runtime-config.json?ref=$revision" -H 'Accept: application/vnd.github.raw+json' |
+              jq -e --arg version "$VERSION" --arg tag "$TAG" '.releaseTags[$version] == $tag' >/dev/null
+          fi
+          jq -n --arg source "$GITHUB_SHA" '{schemaVersion:1,source:$source}' > release-ready.json
+          node scripts/publish-date-assets.mjs upload "$TAG" release-ready.json
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+
+  pages:
+    needs: [plan, check]
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml
+    with:
+      revision: ${{ needs.check.outputs.revision }}
+      release-tag: ${{ needs.plan.outputs.tag }}

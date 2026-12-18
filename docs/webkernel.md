@@ -42,7 +42,7 @@ npm run build:kernel
 | `CORE_RUNTIME_PUBLIC_KEY_B64` | Wasm Core 签名 |
 | `CORE_APP_ROTATION_PUBLIC_KEY_B64`、`CORE_RUNTIME_ROTATION_PUBLIC_KEY_B64` | 可选的轮换公钥 |
 
-先发布可验证的系统通道。在 `kernel/` 使用 `npm version <版本> --no-git-tag-version` 更新内核版本，为 `main` 上的提交发布稳定版 `v<版本>`。工作流构建签名 ZIP 并下载复核。凭证 schema 4 绑定源码提交，项目名为 `webkernel`。将摘要中的首次发布时间和构建 ID 分别登记到 `registry/runtime-config.json` 的 `releaseWindows` 和 `releaseBuildIds`。
+先发布可验证的系统通道。每 28 天从 `main` 构建签名 ZIP 并下载复核。`kernel/package.json` 中的版本已登记时，工作流会先递增补丁版本。需要指定新版本时可先在 `kernel/` 使用 `npm version <版本> --no-git-tag-version`，再提交到 `main`。凭证 schema 4 绑定源码提交，项目名为 `webkernel`。工作流将发布版本和日期 Release 的首次发布时间、构建 ID、标签写入同一个登记提交。
 
 正式 ZIP 附带 [AGPL-3.0-only 许可证](../LICENSE)。
 

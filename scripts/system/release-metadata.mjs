@@ -2,8 +2,30 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, rmdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import source from '../../kernel/release-source.json' with { type: 'json' };
 
 export const distributionRepository = process.env.GITHUB_REPOSITORY || 'Ben8368/uNAS';
+export const publicationMarker = 'release-ready.json';
+
+export function uploadedAsset(release, name) {
+  return release?.assets.find(asset => asset.name === name && asset.state === 'uploaded'
+    && asset.size > 0 && /^sha256:[a-f0-9]{64}$/.test(asset.digest));
+}
+
+export function datedPublications(releases) {
+  return releases.filter(release => !release.draft && !release.prerelease
+    && /^\d{4}-\d{2}-\d{2}$/.test(release.tag_name) && uploadedAsset(release, publicationMarker))
+    .sort((left, right) => right.tag_name.localeCompare(left.tag_name));
+}
+
+export async function readPagesFile(path, allowMissing = false) {
+  const response = await fetch(new URL(path, source.pagesBase), {
+    redirect: 'error', signal: AbortSignal.timeout(60_000), cache: 'no-store',
+  });
+  if (allowMissing && response.status === 404) return undefined;
+  if (!response.ok) throw new Error(`读取 Pages 的 ${path} 失败，HTTP ${response.status}。`);
+  return Buffer.from(await response.arrayBuffer());
+}
 
 export function listReleases(repository) {
   const pages = execFileSync('gh', ['api', '--paginate', '--slurp',

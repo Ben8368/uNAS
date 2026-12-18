@@ -142,6 +142,15 @@ test('无 WebOS、无组装缓存时独立构建与发布，签名覆盖整个 Z
   assert.throws(() => build(args, { ...dispatch, GITHUB_SHA: 'b'.repeat(40) }), /stable GitHub Release/);
   await writeFile(dispatch.KERNEL_RELEASE_PATH, JSON.stringify({ ...record, prerelease: true }));
   assert.throws(() => build(args, dispatch), /stable GitHub Release/);
+  const scheduled = { ...dispatch, GITHUB_EVENT_NAME: 'schedule', GITHUB_REF: 'refs/heads/main',
+    SCHEDULED_RELEASE: 'true', RELEASE_TAG: '2027-01-13' };
+  await writeFile(dispatch.KERNEL_RELEASE_PATH, JSON.stringify({ ...record, tag_name: scheduled.RELEASE_TAG }));
+  build(args, scheduled);
+  pack();
+  const datedMeta = JSON.parse(Buffer.from(unzipSync(await readFile(path))['WebKernel/build-meta.json']));
+  assert.equal(datedMeta.releaseTag, scheduled.RELEASE_TAG);
+  assert.equal(datedMeta.kernelSha, env.GITHUB_SHA);
+  assert.throws(() => build(args, { ...scheduled, GITHUB_SHA: 'b'.repeat(40) }), /stable GitHub Release/);
   event.release.draft = true;
   await writeFile(env.GITHUB_EVENT_PATH, JSON.stringify(event));
   assert.throws(() => build(args), /stable GitHub Release/);

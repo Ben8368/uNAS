@@ -45,6 +45,7 @@ type Manifest = {
   sha256: string;
   revoked: string[];
   kernelApi: number;
+  releaseTag?: string;
 };
 export type Slot = 'A' | 'B';
 export type Disk = {
@@ -77,6 +78,7 @@ export async function manifest(channel: string, historical = false): Promise<Man
     !hash(m.sha256) ||
     !Number.isSafeInteger(m.issued) ||
     !Number.isSafeInteger(m.expires) ||
+    m.releaseTag !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(m.releaseTag) ||
     m.issued > Date.now() ||
     m.expires <= m.issued ||
     m.expires - m.issued > 180 * 86400000 ||
@@ -223,7 +225,7 @@ export async function update(state: Disk, report?: (value: number, text: string)
       (state.pending && (await installed(state, state.pending).catch(() => null))?.channel === channel))
   )
     return;
-  const tag = 'os-v' + meta.version;
+  const tag = meta.releaseTag || 'os-v' + meta.version;
   const base = await installed(state).catch(() => null);
   let raw: string | undefined;
   if (base && base.meta.sha256 !== meta.sha256) {

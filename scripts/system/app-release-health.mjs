@@ -1,8 +1,7 @@
-import { execFileSync } from 'node:child_process';
 import { sha256 } from './release-audit.mjs';
 import { compareVersions, validRequirements, versionPattern } from './app-compatibility.mjs';
 import { isInitialUnasVersion } from '../../kernel/security/release-series.mjs';
-import { distributionRepository, listReleases } from './release-metadata.mjs';
+import { distributionRepository, downloadReleaseAsset, listReleases } from './release-metadata.mjs';
 
 const appIdPattern = /^[a-z][a-z0-9-]{0,39}$/;
 const entryPattern = /^[a-z][a-z0-9-]{0,48}\.(?:js|json)$/;
@@ -14,22 +13,39 @@ export function publishedAppReleases() {
   return listReleases(distributionRepository);
 }
 
-function downloadPackageManifest(tag) {
-  return execFileSync('gh', ['release', 'download', tag, '-R', distributionRepository,
-    '--pattern', manifestName, '--output', '-'], { maxBuffer: 64 * 1024, timeout: 30_000 });
+function downloadPackageManifest(tag, name = manifestName) {
+  return downloadReleaseAsset(distributionRepository, tag, name);
 }
 
 export function assertAppReleaseAssets(catalog, releases, readManifest = downloadPackageManifest) {
   const byTag = new Map(releases.filter(release => !release.draft).map(release => [release.tag_name, release]));
-  return catalog.apps.map(({ id, version, manifestSha256, wpkSha256, requirements }) => {
+  return catalog.apps.map(({ id, version, manifestSha256, wpkSha256, requirements, releaseTag, assetName }) => {
     if (!appIdPattern.test(id) || !versionPattern.test(version) || !digestPattern.test(manifestSha256)) {
       throw new Error('应用目录中的发布坐标或清单摘要无效。');
     }
-    const tag = `app-${id}-v${version}`;
+    const tag = releaseTag || `app-${id}-v${version}`;
     const release = byTag.get(tag);
     if (!release) throw new Error(`${tag} 缺少公开的 GitHub Release。`);
     const files = release.assets.filter(asset => asset.state === 'uploaded' && asset.size > 0);
     if (wpkSha256 !== undefined && (!digestPattern.test(wpkSha256) || !files.some(file => file.name === id + '.wpk' && file.digest === 'sha256:' + wpkSha256))) throw new Error(tag + ' 的 WPK 摘要无效。');
+    const unified = /^\d{4}-\d{2}-\d{2}$/.test(tag);
+    if (unified) {
+      const name = assetName ?? `${id}.wpk`;
+      if (name !== `${id}.wpk`) throw new Error(`${tag} 的应用资产名无效。`);
+      const wpk = files.find(asset => asset.name === name);
+      if (!wpk || wpkSha256 !== wpk.digest?.slice(7)) throw new Error(`${tag} 的 ${name} 缺失或摘要不一致。`);
+      const bytes = readManifest(tag, name);
+      if (sha256(bytes) !== wpkSha256) throw new Error(`${tag} 下载的 WPK 摘要不一致。`);
+      const packed = JSON.parse(bytes);
+      if (packed.schemaVersion !== 1 || typeof packed.manifestText !== 'string' || sha256(Buffer.from(packed.manifestText)) !== manifestSha256) throw new Error(`${tag} 的应用清单摘要不一致。`);
+      const envelope = JSON.parse(packed.manifestText);
+      const pkg = JSON.parse(Buffer.from(envelope.body, 'base64'));
+      const entry = pkg.entry;
+      if (pkg.type !== 'app-package' || pkg.id !== id || pkg.version !== version || !entryPattern.test(entry?.file)) throw new Error(`${tag} 的已签名应用清单无效。`);
+      const source = Buffer.from(packed.source || '', 'utf8');
+      if (source.length !== entry.size || sha256(source) !== entry.sha256) throw new Error(`${tag} 的应用入口摘要不一致。`);
+      return pkg;
+    }
     const manifest = files.find(asset => asset.name === manifestName);
     if (manifest?.digest !== `sha256:${manifestSha256}`) {
       throw new Error(`${tag} 的 ${manifestName} 缺失或 SHA-256 与签名目录不一致。`);

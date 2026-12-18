@@ -22,7 +22,8 @@ export async function getReleaseMetadata(): Promise<any> {
     || meta.version !== chrome.runtime.getManifest().version
     || typeof meta.kernelSha !== 'string' || !/^[0-9a-f]{40}$/.test(meta.kernelSha)
     || !/^\d+\.\d+\.\d+$/.test(meta.version || '') || !/^github-release-\d+$/.test(meta.buildId || '')
-    || !meta.signature || !meta.releasedAt || !meta.expiresAt) {
+    || !meta.signature || !meta.releasedAt || !meta.expiresAt
+    || meta.releaseTag !== undefined && !/^(?:v\d+\.\d+\.\d+|\d{4}-\d{2}-\d{2})$/.test(meta.releaseTag)) {
     throw new Error('请安装 GitHub Release 提供的签名版本后运行核验任务。');
   }
   const releasedAt = Date.parse(meta.releasedAt);
@@ -40,6 +41,7 @@ export async function getReleaseMetadata(): Promise<any> {
     releasedAt: meta.releasedAt,
     expiresAt: meta.expiresAt,
     kernelSha: meta.kernelSha,
+    ...(meta.releaseTag && { releaseTag: meta.releaseTag }),
   };
   let valid = false;
   try {

@@ -8,7 +8,7 @@
 
 ## 地点清单预检迁移
 
-AutoOAI 的预检界面随 WebOS 镜像交付。先发布 `os-v0.0.2` 或包含该功能的后续稳定版，等 Pages 部署完成，在「AutoOAI → 物料准备」确认粘贴地点后出现本地预检结果，再发布移除 `place-list` 的应用目录。发布任务会从 Pages 回读签名通道和 PAT，核对镜像版本、摘要、撤销状态及 AutoOAI 工作流。检查失败时保留原稳定目录。
+AutoOAI 的预检界面随 WebOS 镜像交付。Pages 组装时读取已部署的签名应用目录。若新版目录移除了 `place-list`，工作流会核对本次部署所带的 WebOS 通道和 PAT，确认版本、签名、摘要、撤销状态及兼容的 AutoOAI 工作流。检查通过后，镜像和应用目录一起上线。部署后可在「AutoOAI → 物料准备」粘贴地点，验证本地预检结果。
 
 AutoOAI 在 PAT 模块中用 `replaces: ["place-list"]` 声明已承接预检功能。此字段仅供发布检查使用，不迁移权限、安装状态或用户数据。
 
@@ -22,7 +22,7 @@ WebOS 桌面使用 `full` 宿主类型。目录条目的 `wpkSha256` 可以绑�
 
 `input.text` 在 uNAS 从宿主 `0.0.1` 起可用。发行时先验证对应宿主，再发布应用包，最后签发递增序号的目录。
 
-- 目录入口为 uNAS Pages 的 `registry/catalog.json`，由 `apps-stable` 提供。目录正文包含 `type: app-catalog`、`schemaVersion: 1`、递增的 `sequence`、`issuedAt`、`expiresAt`、`apps` 和 `revokedManifestDigests`。新签发的目录还包含 `previousCatalogSha256`，记录上一版目录文件原始字节的 SHA-256，首次发布时为 `null`。目录条目包含应用 ID、版本、展示名称、描述、包清单 SHA-256。目录最长有效 30 天。
+- 目录入口为 uNAS Pages 的 `registry/catalog.json`，由最新日期 Release 的 `catalog.json` 组装。目录正文包含 `type: app-catalog`、`schemaVersion: 1`、递增的 `sequence`、`issuedAt`、`expiresAt`、`apps` 和 `revokedManifestDigests`。新签发的目录还包含 `previousCatalogSha256`，记录上一版目录文件原始字节的 SHA-256，首次发布时为 `null`。目录条目包含应用 ID、版本、展示名称、描述、包清单 SHA-256 和日期 Release 下载坐标。目录最长有效 30 天。
 - 应用发布坐标为 `app-<id>-v<version>`。每个包包含 `app-manifest.json` 和一个入口文件。包清单正文绑定 `type: app-package`、应用 ID、版本、`runtime`、宿主 API 和最低版本、所需宿主能力，以及入口文件名、字节数和 SHA-256。
 - 两种正文都放进包含 `keyId`、`body`、`signature` 的 JSON 外层。`body` 是原始正文的 Base64，`signature` 是对原始正文做 RSA-SHA256 后的 Base64。包清单 SHA-256 覆盖整个清单文件。WebKernel 先核对签名和摘要，再读取字段或运行脚本。`core-app-v1` 标识应用签名协议，按正文类型区分目录和包清单。
 - WebKernel 记住本机已接受的最大目录序号和正文摘要，拒绝回放或同序号不同正文。已安装版本启动前重新获取签名目录，并复核本地入口文件和清单。撤销的版本可以停用或卸载。同一版本的文件发布后保持固定。
@@ -84,11 +84,11 @@ SDK 3 通过 `runApp(async ({ syscall }) => …)` 提供调用入口。例如 `c
 ## 正式发布
 
 1. 生成应用专用 RSA 密钥对，使用 uNAS 的 `app-release` Environment 保存 PEM 私钥的 Base64，Secret 名为 `CORE_APP_SIGNING_PRIVATE_KEY_B64`。把 SPKI DER 公钥的 Base64 配置为 uNAS 的 Actions Variable `CORE_APP_PUBLIC_KEY_B64`。Wasm 和扩展凭证使用各自的签名密钥。
-2. 应用或驱动更新合入 uNAS `main` 后，运行 **Sign app distribution** 工作流，填写比已发布目录大的序号。工作流验签当前目录、保留撤销记录，并逐字节比较对应 Release 已有资产。需要紧急撤销时，在 `revoked_digests` 追加包清单摘要。
-3. 工作流发布清单、入口和 WPK，逐字节下载复核后更新 `apps-stable`，并保存 `signed-app-distribution` 供审计。
-4. Pages 工作流验证稳定目录和各包的清单、入口及摘要，再公开部署。首次签发的基线摘要为 `null`。后续从 `apps-stable` 读取当前签名目录，递增 `sequence` 并保留撤销记录。应用中心读取失败时，用户仍可停用或卸载本机应用。
+2. 应用或驱动更新合入 uNAS `main` 后，由 `uNAS 定期发布` 每天读取最近一条日期 Release 的目录，递增序号并保留撤销记录。
+3. 工作流将目录、入口和 WPK 一起上传到当天的日期 Release，逐字节下载复核。需要紧急撤销时，在仓库变量中追加包清单摘要。
+4. Pages 工作流验证日期目录和各包的清单、入口及摘要，再公开部署。首次签发的基线摘要为 `null`。应用中心读取失败时，用户仍可停用或卸载本机应用。
 
-**Verify published releases** 复核内核 ZIP 和系统稳定通道，从已签名的 PAT 读取模块依赖并检查正式目录。应用目录或扩展租约距离到期不足 7 天时，工作流会发出告警。
+**Verify published releases** 复核日期 Release 中的内核 ZIP、系统通道、应用目录和驱动目录，从已签名的 PAT 读取模块依赖并检查正式资产。应用目录或扩展租约距离到期不足 7 天时，工作流会发出告警。
 
 应用部署只涉及 GitHub Release 资产和目录文件。样例在不具备工作台权限的 Sandbox 页面中启动独立 Worker，应用界面由工作台渲染。宿主通过独立消息通道绑定应用 ID 和包摘要，校验每次测试数据请求及输出，停用、超时或关闭工作台时终止 Worker。
 

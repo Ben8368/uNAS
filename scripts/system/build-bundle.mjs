@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildAppDistribution, readAppCatalog, readAppPublicKey } from './build-app-distribution.mjs';
 import { buildDriverDistribution, readDriverCatalog } from './build-driver-distribution.mjs';
-import { compileSystem, signSystem } from './build-system.mjs';
+import { compileSystem, createSystemPatch, signSystem } from './build-system.mjs';
 import { checkChannel } from './check-channel.mjs';
 import { assertReleasePublicKey } from './release-audit.mjs';
 
@@ -42,10 +42,16 @@ export async function buildBundle(kind, key, previous, output, destination, issu
     const sequence = baseline.sequence + 1;
     if (!Number.isSafeInteger(sequence)) throw new Error('系统通道序号已耗尽。');
     const { pat, channel } = signSystem(await compileSystem(), key, {
-      version, issued, sequence, revoked: JSON.parse(env.SYSTEM_REVOKED_SHA256 || '[]'),
+      version, issued, sequence, releaseTag: env.RELEASE_TAG,
+      revoked: [...new Set([...baseline.revoked, ...JSON.parse(env.SYSTEM_REVOKED_SHA256 || '[]')])],
     });
     checkChannel(previous, channel, active);
     await writeFile(join(destination, 'WebOS-v' + version + '.pat'), pat);
+    if (env.RELEASE_TAG) await writeFile(join(destination, 'channel.json'), channel);
+    if (env.SYSTEM_PATCH_BASE) {
+      const patch = createSystemPatch(await readFile(env.SYSTEM_PATCH_BASE), pat, active);
+      if (patch) await writeFile(join(destination, patch.name), patch.bytes);
+    }
   } else throw new Error('未知的合集组件。');
 }
 

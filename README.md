@@ -51,15 +51,14 @@ npm run build:kernel
 
 | 发行入口 | 产物 | 版本来源 |
 | --- | --- | --- |
-| 稳定 Release `v<版本>` | 签名 `WebKernel-v<版本>.zip` | `kernel/package.json` |
-| 稳定 Release `os-v<版本>` | 签名 `WebOS-v<版本>.pat`，有可用基线时生成 `.patch` | `system/package.json` |
-| 稳定 Release `core-v<版本>` | `core.wasm` 和签名运行清单 | `core/Cargo.toml` |
-| `Sign app distribution` | 应用及网站适配器 `.wpk` 和签名应用目录 | 各模块的 `app.manifest.json` |
-| `Sign driver distribution` | 独立搜索驱动和签名目录 | `drivers/xhs/driver.json` |
+| 日期 Release `YYYY-MM-DD`（每 28 天） | 签名 `WebKernel-v<版本>.zip` | `kernel/package.json` |
+| 日期 Release `YYYY-MM-DD`（每 7 天） | 签名 `WebOS-v<版本>.pat`、`channel.json` | `system/package.json` |
+| Core Release `core-v<版本>` | `core.wasm` 和签名运行清单 | `core/Cargo.toml` |
+| 日期 Release `YYYY-MM-DD`（每天） | 应用及网站适配器 `.wpk`、独立驱动和签名目录 | 各模块的 `app.manifest.json`、`drivers/xhs/driver.json` |
 
 正式构建入口集中在根目录。`package:kernel` 生成签名内核 ZIP，`package:pat` 生成签名系统镜像，`package:wpk` 构建应用与站点适配包。已有两份签名 PAT 时，可通过 `npm run package:patch -- <基准PAT> <目标PAT>` 生成补丁，使用 `SYSTEM_PUBLIC_KEY_B64` 复核两个镜像。
 
-稳定应用和驱动目录由 `apps-stable` 与 `drivers-stable` 提供。WebKernel 正式发布后，将摘要中的 `releasedAt` 和构建 ID 登记到 `registry/runtime-config.json`。
+应用目录、驱动目录和系统通道由最新日期 Release 提供。目录正文记录当天 Release Tag，客户端据此下载同一 Release 中的签名资产。
 
 ### 首次发行
 
@@ -73,12 +72,10 @@ npm run build:kernel
 | `driver-release` | `CORE_DRIVER_SIGNING_PRIVATE_KEY_B64` | `CORE_DRIVER_PUBLIC_KEY_B64` |
 | `kernel-release` | `BUILD_SIGNING_PRIVATE_KEY_B64` | `CHROME_EXTENSION_PUBLIC_KEY_B64` 固定扩展 ID，使用独立于 ZIP 签名的密钥 |
 
-以下步骤以 `0.0.1` 的首次发行为例。各组件的稳定标签应指向经过验证的 `main` 提交。
+以下步骤以日期 Release 为入口。版本号仍分别来自各组件源码清单。
 
-1. **WebOS。** 发布稳定 Release `os-v0.0.1`，等待系统工作流上传并回读 `WebOS-v0.0.1.pat`，确认 `os-stable` 已包含签名 `channel.json`。首版没有生成补丁所需的旧镜像。
-2. **Core。** 发布稳定 Release `core-v0.0.1`，通过 `core-release` 环境审批，确认工作流回读复核了 `core.wasm`、`runtime-manifest.json` 和 `runtime-manifest.sig`。`latestCoreVersion` 已为 `0.0.1` 时无需改动。后续版本在 Core 发布复核通过后更新该字段。
-3. **应用和独立驱动。** 在 `main` 运行 **Sign app distribution** 和 **Sign driver distribution**，首次分别使用 `sequence=1` 和 `revoked_digests=[]`。确认应用 Release 包含签名清单、入口和 WPK，`apps-stable` 包含 `catalog.json`。确认 `driver-xhs-search-v0.0.1` 包含 `driver.json`，`drivers-stable` 包含 `drivers.json`。
-4. **WebKernel。** 等待前三项的签名复核通过后发布稳定 Release `v0.0.1`，确认上传并回读 `WebKernel-v0.0.1.zip` 和 `WebKernel-v0.0.1.zip.sig`。用工作流摘要中的首次 `releasedAt` 和 `buildId` 分别填写 `registry/runtime-config.json` 的 `releaseWindows["0.0.1"]` 和 `releaseBuildIds["0.0.1"]`，提交到 `main`。30 天的运行授权从 Release 首次发布时开始计时。
-5. **上线验收。** 确认 **Deploy uNAS downloads** 和 **Verify published releases** 均通过。Pages 会在各发行结束后尝试组装，须等 WebOS 稳定通道、对应 PAT、配置指定的 Core 资产和有效应用目录齐备。检查 Pages 上的下载链接和站点根目录的 `runtime-config.json`，用独立取得的 ZIP 验签公钥复核下载，从全新的浏览器配置按[安装步骤](docs/webkernel.md#安装和升级)验证首次启动。安装并启用测试工作流所需的驱动后，再验证 Core 就绪检查。
+1. **日期 Release。** 按[定期发布说明](docs/scheduled-release.md)配置签名环境。工作流每天从 `main` 创建 `YYYY-MM-DD` Release，上传应用和驱动。首次和每 7 天的周期日上传 WebOS，每 28 天的周期日上传 WebKernel。
+2. **Core。** 发布 Core Release `core-v0.0.1`，通过 `core-release` 环境审批，确认工作流回读复核了 `core.wasm`、`runtime-manifest.json` 和 `runtime-manifest.sig`。`latestCoreVersion` 已为 `0.0.1` 时无需改动。后续版本在 Core 发布复核通过后更新该字段。
+3. **上线验收。** 确认定期发布中的 **Deploy uNAS downloads** 和独立的 **Verify published releases** 均通过。Pages 从已完成的日期 Release 组装 `registry/`、系统通道和 WebKernel 下载索引。
 
 签名环境、公钥及发布检查见 [WebKernel](docs/webkernel.md)、[WebOS](docs/webos.md)和[系统协议](docs/architecture.md)。预计公开下载地址为 `https://ben8368.github.io/uNAS/`。桌面在扩展沙箱运行，正式镜像交付编译后的客户端资源。客户端运行产物可以被分析。源码采用 [AGPL-3.0-only](LICENSE)，对外发行前需落实对应源码的提供方式。
