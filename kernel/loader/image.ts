@@ -113,7 +113,7 @@ export async function inspect(raw: string, fence?: string) {
   const meta = await manifest(channel);
   const policy = fence && (await manifest(fence, true));
   if (
-    meta.kernelApi !== 1 ||
+    ![1, 2].includes(meta.kernelApi) ||
     (policy &&
       (policy.revoked.includes(meta.sha256) ||
         meta.sequence > policy.sequence ||
@@ -217,7 +217,7 @@ export async function update(state: Disk, report?: (value: number, text: string)
   const channel = await download('os-stable', 'channel.json', 32768);
   const meta = await advance(state, channel);
   await disk.save(state);
-  if (meta.kernelApi !== 1) throw new Error('请先更新 WebKernel。');
+  if (![1, 2].includes(meta.kernelApi)) throw new Error('请先更新 WebKernel。');
   if (
     !report &&
     (state.failed === channel ||

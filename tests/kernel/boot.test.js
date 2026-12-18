@@ -42,7 +42,7 @@ test('安装前拒绝篡改、过期、错误 API 和不完整依赖', async () 
     first.raw.replace('test1', 'test2'),
     first.raw.slice(0, -1),
     first.raw.replace('system-v1', 'unknown'),
-    fixture(2, { kernelApi: 2 }).raw,
+    fixture(2, { kernelApi: 3 }).raw,
     fixture(2, { expires: Date.now() }).raw,
     fixture(2, { version: '../asset' }).raw,
     fixture(2, {}, [{ id:'task', runtime:'workflow', hostApiVersion:2, capabilities:[],entry:'task.json',dependencies:['missing'] }]).raw,
@@ -54,7 +54,7 @@ test('安装前拒绝篡改、过期、错误 API 和不完整依赖', async () 
 test('备用槽不覆盖活动镜像，撤销立即生效且不可清除', async () => {
   const state = { slots: {} },
     first = fixture(1),
-    second = fixture(2);
+    second = fixture(2, { kernelApi: 2 });
   await stage(state, first.raw);
   state.active = state.pending;
   delete state.pending;

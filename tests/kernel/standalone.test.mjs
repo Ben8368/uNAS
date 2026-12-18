@@ -143,7 +143,7 @@ test('无 WebOS、无组装缓存时独立构建与发布，签名覆盖整个 Z
   await writeFile(dispatch.KERNEL_RELEASE_PATH, JSON.stringify({ ...record, prerelease: true }));
   assert.throws(() => build(args, dispatch), /stable GitHub Release/);
   const scheduled = { ...dispatch, GITHUB_EVENT_NAME: 'schedule', GITHUB_REF: 'refs/heads/main',
-    SCHEDULED_RELEASE: 'true', RELEASE_TAG: '2027-01-13' };
+    SCHEDULED_RELEASE: 'true', RELEASE_TAG: '2027-01-13', KERNEL_RELEASE_SOURCE_SHA: env.GITHUB_SHA };
   await writeFile(dispatch.KERNEL_RELEASE_PATH, JSON.stringify({ ...record, tag_name: scheduled.RELEASE_TAG }));
   build(args, scheduled);
   pack();

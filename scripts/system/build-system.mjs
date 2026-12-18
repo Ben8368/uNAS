@@ -12,10 +12,9 @@ const digest = (data) => createHash('sha256').update(data).digest('hex');
 const encode = (value) => Buffer.from(JSON.stringify(value));
 const spki = (key) => createPublicKey(key).export({ type: 'spki', format: 'der' }).toString('base64');
 
-export async function compileSystem() {
+export async function compileSystem({ driverKey = process.env.CORE_DRIVER_PUBLIC_KEY_B64 || '' } = {}) {
   const work = await mkdtemp(join(root, 'dist-tmp-'));
   try {
-    const releaseSourceConfig = await readFile(join(root, 'kernel/release-source.json'), 'utf8');
     await compose(work, 1, { instances: 1, appDirectory: 1 });
     const apps = await discoverApps();
     const modules = apps.map(
@@ -83,8 +82,7 @@ export async function compileSystem() {
       jsx: 'automatic',
       define: {
         'process.env.NODE_ENV': '"production"',
-        __CORE_DRIVER_PUBLIC_KEY_B64__: JSON.stringify(process.env.CORE_DRIVER_PUBLIC_KEY_B64 || ''),
-        __RELEASE_SOURCE_CONFIG__: JSON.stringify(releaseSourceConfig),
+        __CORE_DRIVER_PUBLIC_KEY_B64__: JSON.stringify(driverKey),
       },
       alias: { '@os': root, '@product': join(work, 'generated'), '@webos': join(root, 'packages') },
       plugins: [
@@ -125,11 +123,12 @@ export async function compileSystem() {
 }
 
 // PAT 和稳定通道共用一份签名清单。通道无需加载整个镜像即可应用撤销。
-export function signSystem(system, key, { version, sequence, issued = Date.now(), revoked = [], releaseTag }) {
+export function signSystem(system, key, { version, sequence, issued = Date.now(), revoked = [], releaseTag, kernelApi = 1 }) {
   const payload = JSON.stringify(system);
   const sha256 = digest(payload);
   if (
     !/^(0|[1-9]\d{0,4})(\.(0|[1-9]\d{0,4})){2}$/.test(version) ||
+    ![1, 2].includes(kernelApi) ||
     !Number.isSafeInteger(sequence) ||
     sequence < 1 ||
     !Number.isSafeInteger(issued) ||
@@ -144,7 +143,7 @@ export function signSystem(system, key, { version, sequence, issued = Date.now()
   const body = encode({
     type: 'system-image',
     schemaVersion: 1,
-    kernelApi: 1,
+    kernelApi,
     version,
     sequence,
     issued,
@@ -216,6 +215,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     version,
     sequence: issued,
     issued,
+    kernelApi: 2,
     releaseTag: release ? JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, 'utf8')).release.tag_name : undefined,
     revoked: JSON.parse(process.env.SYSTEM_REVOKED_SHA256 || '[]'),
   });

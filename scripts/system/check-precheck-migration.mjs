@@ -24,7 +24,7 @@ export async function checkPrecheckMigration(prior, next, systemKey, read = read
   }
   const channel = await read('os-stable/channel.json');
   const image = checkChannel(channel, channel, systemKey);
-  if (image.kernelApi !== 1 || !versionPattern.test(image.version) || compareVersions(image.version, '0.0.2') < 0
+  if (![1, 2].includes(image.kernelApi) || !versionPattern.test(image.version) || compareVersions(image.version, '0.0.2') < 0
       || !Number.isSafeInteger(image.issued) || image.issued > Date.now() || !Number.isSafeInteger(image.expires)
       || image.expires - image.issued > 180 * 86400000
       || image.revoked.includes(image.sha256)) {

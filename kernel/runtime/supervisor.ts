@@ -6,6 +6,36 @@ import { disk, installed, profiles, type Image } from '../loader/image';
 import { authorizeLaunch } from '../loader/manager';
 import { assertCoreReady, invokeCore } from '../loader/core-client';
 import { siteCall } from './sites';
+import { downloadSignedFile } from '../security/signed-distribution';
+import { releaseSource } from '../security/release-source';
+
+const driverFenceKey = 'signedDriverCatalogFenceV1';
+type DriverFence = { sequence: number; digest: string; expires: number; enabled: boolean; revokedDigests: string[] };
+let driverFenceWrites = Promise.resolve();
+
+function saveDriverFence(next: any) {
+  const digest = /^[a-f0-9]{64}$/;
+  if (!Number.isSafeInteger(next?.sequence) || next.sequence < 1 ||
+      typeof next.digest !== 'string' || !digest.test(next.digest) ||
+      !Number.isSafeInteger(next.expires) || next.expires <= Date.now() || typeof next.enabled !== 'boolean' ||
+      !Array.isArray(next.revokedDigests) || next.revokedDigests.length > 256 ||
+      next.revokedDigests.some((value: unknown) => typeof value !== 'string' || !digest.test(value))) {
+    throw new Error('驱动目录记录无效。');
+  }
+  const saved = driverFenceWrites.then(async () => {
+    const previous = (await chrome.storage.local.get(driverFenceKey))[driverFenceKey] as DriverFence | undefined;
+    if (previous && (previous.sequence > next.sequence || previous.sequence === next.sequence && previous.digest !== next.digest ||
+        previous.revokedDigests.some((value: string) => !next.revokedDigests.includes(value)))) {
+      throw new Error('签名驱动目录已回退、序号冲突或撤销记录被移除。');
+    }
+    if (previous?.sequence !== next.sequence) {
+      const { sequence, digest, expires, enabled, revokedDigests } = next;
+      await chrome.storage.local.set({ [driverFenceKey]: { sequence, digest, expires, enabled, revokedDigests } });
+    }
+  });
+  driverFenceWrites = saved.catch(() => {});
+  return saved;
+}
 
 const jobs = new Map<
   string,
@@ -102,6 +132,19 @@ async function syscall({ digest, method, args }: any) {
     case 'legacy.get':
       if (a === 'locationChecker_v1') return chrome.storage.local.get(a);
       break;
+    case 'drivers.catalog':
+      return downloadSignedFile(releaseSource.index('registry/drivers.json'), 24 * 1024, true, '签名驱动目录暂不可用。');
+    case 'drivers.asset':
+      if (typeof a === 'string' && /^driver-[a-z0-9-]{1,40}-v\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(a) &&
+          (b === undefined || typeof b === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b))) {
+        return downloadSignedFile(releaseSource.asset(b ?? a, b ? `${a}.json` : 'driver.json'), 8192, false,
+          '签名驱动下载失败或来源无效。');
+      }
+      break;
+    case 'drivers.fence.get':
+      return (await chrome.storage.local.get(driverFenceKey))[driverFenceKey];
+    case 'drivers.fence.save':
+      return saveDriverFence(a);
     case 'system.core':
       return assertCoreReady(a);
     case 'system.wasm':

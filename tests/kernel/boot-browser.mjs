@@ -90,6 +90,7 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
   const root = fileURLToPath(new URL('../../', import.meta.url));
   const { compileSystem, createSystemPatch, signSystem } = await import(pathToFileURL(join(root, 'scripts/system/build-system.mjs')));
   const { buildAppDistribution } = await import(pathToFileURL(join(root, 'scripts/system/build-app-distribution.mjs')));
+  const { buildDriverDistribution } = await import(pathToFileURL(join(root, 'scripts/system/build-driver-distribution.mjs')));
   const key = () => generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey;
   const system = key(),
     app = key();
@@ -143,10 +144,14 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     }),
   );
 
-  const payload = await compileSystem();
+  const driver = key();
+  const { tag: driverTag } = await buildDriverDistribution({ key: driver, output: temp, sequence: 1 });
+  assets.set(branch + 'registry/drivers.json', await readFile(join(temp, 'drivers.json')));
+  assets.set(repo + driverTag + '/driver.json', await readFile(join(temp, driverTag, 'driver.json')));
+  const payload = await compileSystem({ driverKey: pub(driver) });
   const images = [
-    signSystem(payload, system, { version: osVersion, sequence: 1 }),
-    signSystem({ ...payload, desktop: 'throw Error("test failure")' }, system, { version: nextVersion(osVersion), sequence: 2 }),
+    signSystem(payload, system, { version: osVersion, sequence: 1, kernelApi: 2 }),
+    signSystem({ ...payload, desktop: 'throw Error("test failure")' }, system, { version: nextVersion(osVersion), sequence: 2, kernelApi: 2 }),
   ];
   const patch = createSystemPatch(images[0].pat, images[1].pat, createPublicKey(system));
   assert.ok(patch);
@@ -346,7 +351,10 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
   await addPlaces.click();
   await appWindow.getByLabel('物料来源').selectOption('xhs-adapter');
   await appWindow.getByText('收集物料').click();
-  await appWindow.locator('summary').filter({ hasText: 'St. · 完成' }).waitFor({ timeout: 15000 });
+  await appWindow.locator('summary').filter({ hasText: 'St. · 完成' }).waitFor({ timeout: 15000 }).catch(async error => {
+    await appWindow.locator('summary').filter({ hasText: 'St. · 失败' }).click({ timeout: 1500 }).catch(() => {});
+    throw new Error(await appWindow.innerText(), { cause: error });
+  });
   await placeInput.fill('St.');
   await preview.getByText(/队列中已有 1 个/).waitFor();
   assert.ok(await addPlaces.isDisabled());
