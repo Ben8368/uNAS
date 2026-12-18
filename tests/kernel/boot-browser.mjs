@@ -329,17 +329,32 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     .getByText('打开', { exact: true })
     .click();
   const appWindow = frame.locator('.auto-oai-app');
-  await appWindow.getByLabel(/或粘贴地点/).fill("St.");
+  const placeInput = appWindow.getByLabel(/或粘贴地点/);
+  const addPlaces = appWindow.getByRole('button', { name: '加入队列' });
+  const preview = appWindow.getByRole('status', { name: '地点清单预检' });
+  await placeInput.fill('St.\n\n' + '长'.repeat(301));
+  await preview.getByText(/超过 300 字 1 个/).waitFor();
+  assert.ok(await addPlaces.isDisabled());
+  await appWindow.getByLabel('任务清单文件').setInputFiles({
+    name: '清单.csv', mimeType: 'text/csv', buffer: Buffer.from('地点\nSt.\nSt.'),
+  });
+  await preview.getByText(/重复 2 个/).waitFor();
+  assert.equal(await appWindow.locator('.materials-queue li').count(), 0);
+  await placeInput.fill(' St. ');
+  await preview.getByText(/可用地点 1 个/).waitFor();
   await appWindow.getByLabel('附加要求').fill("John's");
-  await appWindow.getByText('加入队列').click();
+  await addPlaces.click();
   await appWindow.getByLabel('物料来源').selectOption('xhs-adapter');
   await appWindow.getByText('收集物料').click();
   await appWindow.locator('summary').filter({ hasText: 'St. · 完成' }).waitFor({ timeout: 15000 });
+  await placeInput.fill('St.');
+  await preview.getByText(/队列中已有 1 个/).waitFor();
+  assert.ok(await addPlaces.isDisabled());
   assert.equal(sent.length, 0);
   assert.ok(!context.pages().some(page => page.url().startsWith('https://www.doubao.com/')));
   await appWindow.getByLabel('附加要求').fill('');
   await frame.getByLabel(/或粘贴地点/).fill(place);
-  await frame.getByText('加入队列').click();
+  await addPlaces.click();
   await frame.locator('summary').filter({ hasText: place + ' · 待处理' }).waitFor();
   await frame.getByLabel('AI 筛选').selectOption('doubao-adapter');
   await frame.getByRole('checkbox').check();

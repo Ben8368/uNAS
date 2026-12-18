@@ -2,7 +2,8 @@ import { LineIcon } from '@webos/ui/LineIcon'
 import { observeApps, openImageResult } from '@webos/runtime-sdk/client'
 import { sources, filters, pastes, generators, generationDriver, originalSource } from './src/drivers'
 import { locationHost } from './src/host'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { placeLines, precheckPlaces } from './src/workflow-data'
 import { canRecoverGeneration, type GenerationSelection, type Job, type Selection } from './src/state'
 
 const pages = [['物料准备', 'folder'], ['成品生产', 'package']] as const
@@ -12,7 +13,8 @@ export type LocationQueue = { jobs: LocationJob[]; active: unknown }
 export type LocationHost = {
   read(): Promise<LocationQueue>
   subscribe(changed: () => void): () => void
-  add(text: string, file?: File): Promise<void>
+  readPlaces(file: File): Promise<string[]>
+  add(places: string[]): Promise<void>
   start(selection: Selection, consent: boolean): Promise<void>
   pause(): Promise<void>
   recover(job: Job): Promise<void>
@@ -71,7 +73,19 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
 
   const [queue, setQueue] = useState<LocationQueue>()
   const [places, setPlaces] = useState('')
-  const [file, setFile] = useState<File>()
+  const [file, setFile] = useState<{ name: string; lines?: string[]; error?: string }>()
+  async function selectFile(input: File) {
+    const name = input.name
+    setFile({ name })
+    try {
+      const lines = await host.readPlaces(input)
+      setFile({ name, lines })
+    } catch (failure) {
+      setFile({ name, error: failure instanceof Error ? failure.message : String(failure) })
+    }
+  }
+  const check = useMemo(() => precheckPlaces(placeLines(places).concat(file?.lines ?? []), queue?.jobs ?? []),
+    [places, file, queue?.jobs])
   const [resetId,setResetId] = useState<string>()
   const [consent, setConsent] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -149,18 +163,34 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
                 <LineIcon name="upload" />选择文件
               </button>
               <input type="file" ref={fileInput} hidden aria-label="任务清单文件" accept=".xlsx,.csv,.txt"
-                onChange={event => setFile(event.currentTarget.files?.[0])} />
+                disabled={locked} onChange={event => {
+                  const input = event.currentTarget.files?.[0]
+                  if (input) void perform(() => selectFile(input))
+                  else clearFile()
+                }} />
               {file ? <button className="materials-file" title="移除文件" onClick={clearFile} disabled={locked}>
                 {file.name} ×</button> : <small>Excel / CSV / TXT</small>}
-              <button className="app-tool-button app-toolbar-end" disabled={locked || (!file && !places.trim())}
+              <button className="app-tool-button app-toolbar-end"
+                disabled={locked || !queue || !!readError || (file && !file.lines) || !!check.tooLong || !check.fresh.length}
                 onClick={() => void perform(async () => {
-                  await host.add(places, file)
+                  await host.add(check.fresh)
                   clearFile()
                   setPlaces('')
                 })}><LineIcon name="add" />加入队列</button>
             </div>
             <textarea rows={3} aria-label="或粘贴地点（每行一个）" placeholder="或粘贴地点，每行一个"
               disabled={locked} value={places} onChange={event => setPlaces(event.currentTarget.value)} />
+            {file && !file.lines
+              ? <small role={file.error ? 'alert' : 'status'}>{file.error || '正在读取清单…'}</small>
+              : (places || file) && <div role="status" aria-label="地点清单预检">
+                <small>本地预检 · 非空地点 {check.nonempty} 个 · 空行 {check.blank} 行 · 重复 {check.duplicate} 个
+                  {' · '}超过 300 字 {check.tooLong} 个 · 可用地点 {check.fresh.length + check.queued} 个</small>
+                {check.queued > 0 && <div><small>队列中已有 {check.queued} 个，跳过后可新增 {check.fresh.length} 个。</small></div>}
+                {check.tooLong > 0 && <div role="alert">
+                  请将过长的地点改到 300 字以内，再加入队列。{check.tooLong > 8 && '仅显示前 8 项。'}
+                  {check.examples.map((example, index) => <div key={index}>过长 · {example}</div>)}
+                </div>}
+              </div>}
             <div className="materials-fields">
               <label>物料来源
                 <select value={source} disabled={locked} onChange={event => { setSource(event.target.value); setConsent(false) }}>

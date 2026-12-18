@@ -1,4 +1,4 @@
-import { sleep } from './workflow-data';
+import { precheckPlaces, sleep } from './workflow-data';
 import type { Artifact } from '@kernel/protocol';
 import { createTaskRuntime } from '@product/instances';
 import { PlatformError } from '@kernel/errors';
@@ -265,10 +265,9 @@ export function createLocationController(store: QueueStore, schedule: (active: b
       switch (message.type) {
         case 'add': {
           if (!Array.isArray(message.places) || message.places.some(place => typeof place !== 'string')) throw new Error('地点列表无效。');
-          const existing = new Set(queue.jobs.map(job => job.place));
-          const fresh = [...new Set(message.places.map(place => place.trim()).filter(Boolean))].filter(place => !existing.has(place));
+          const { fresh, tooLong } = precheckPlaces(message.places, queue.jobs);
+          if (tooLong) throw new Error('地点名称不能超过 300 字。');
           if (!fresh.length) return queue;
-          if (fresh.some(place => Array.from(place).length > 300)) throw new Error('地点名称不能超过 300 字。');
           const unfinished = queue.jobs.filter(job => job.status !== 'done' && job.status !== 'historical').length;
           if (unfinished + fresh.length > maxUnfinishedJobs) {
             throw new Error(`未结任务最多 ${maxUnfinishedJobs} 个地点，请处理部分任务后再添加。`);

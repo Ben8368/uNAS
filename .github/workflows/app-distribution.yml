@@ -54,6 +54,13 @@ jobs:
           CORE_APP_PREVIOUS_PUBLIC_KEY_B64: ${{ vars.CORE_APP_PREVIOUS_PUBLIC_KEY_B64 }}
           APP_CATALOG_SEQUENCE: ${{ inputs.sequence }}
           APP_CATALOG_REVOKED_DIGESTS: ${{ inputs.revoked_digests }}
+      - name: 下架旧预检入口前核对 Pages 的 WebOS 升级包
+        if: env.PUBLISHED_APP_CATALOG != ''
+        run: node scripts/system/check-precheck-migration.mjs
+        env:
+          SYSTEM_PUBLIC_KEY_B64: ${{ vars.SYSTEM_PUBLIC_KEY_B64 }}
+          CORE_APP_PUBLIC_KEY_B64: ${{ vars.CORE_APP_PUBLIC_KEY_B64 }}
+          CORE_APP_PREVIOUS_PUBLIC_KEY_B64: ${{ vars.CORE_APP_PREVIOUS_PUBLIC_KEY_B64 }}
       - name: 发布并逐字节复核应用资产
         env:
           GH_TOKEN: ${{ github.token }}

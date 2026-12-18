@@ -5,7 +5,7 @@ import { taskClient } from '@webos/runtime-sdk/client'
 import { locationAppId } from './definition'
 import type { Command, QueueView } from './state'
 import { generationDriver, originalFilter, resolveSelection } from './drivers'
-import { exportCSV, parseCSV, placesFromRows, readUtf8File } from './workflow-data'
+import { exportCSV, parseCSV, placeColumn, placeLines, readUtf8File } from './workflow-data'
 import { readXlsx } from '@webos/file-formats/xlsx'
 
 const client = taskClient<Command, { queue: QueueView; error?: string }>(locationAppId)
@@ -23,17 +23,14 @@ async function requestOrigins(origins: string[]) {
 export const locationHost: LocationHost = {
   read: () => command({ type: 'read' }),
   subscribe: client.subscribe,
-  async add(text, file) {
-    const places = text.split(/\r?\n/)
-    if (file) {
-      const suffix = file.name.split('.').pop()?.toLowerCase()
-      if (suffix === 'xlsx') places.push(...placesFromRows(await readXlsx(file)))
-      else if (suffix === 'csv') places.push(...placesFromRows(parseCSV(await readUtf8File(file))))
-      else if (suffix === 'txt') places.push(...(await readUtf8File(file)).split(/\r?\n/))
-      else throw new Error('请选择 Excel、CSV 或 TXT 文件。')
-    }
-    await command({ type: 'add', places })
+  async readPlaces(file) {
+    const suffix = file.name.split('.').pop()?.toLowerCase()
+    if (suffix === 'xlsx') return placeColumn(await readXlsx(file))
+    if (suffix === 'csv') return placeColumn(parseCSV(await readUtf8File(file)))
+    if (suffix === 'txt') return placeLines(await readUtf8File(file))
+    throw new Error('请选择 Excel、CSV 或 TXT 文件。')
   },
+  async add(places) { await command({ type: 'add', places }) },
   async start(selection, consent) {
     await requestOrigins(resolveSelection(selection).origins)
     await command({ type: 'start', selection, consent })

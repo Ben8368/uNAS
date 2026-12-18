@@ -63,6 +63,8 @@ export function validateManifest(meta, id) {
     (meta.requires !== undefined && (runtime !== 'workflow' || !validDriverCapabilities(meta.requires))) ||
     (meta.optionalRequires !== undefined && (runtime !== 'workflow' || !validDriverCapabilities(meta.optionalRequires)
       || meta.optionalRequires.some(name => meta.requires?.includes(name)))) ||
+    (meta.replaces !== undefined && (runtime !== 'workflow' || !Array.isArray(meta.replaces) ||
+      meta.replaces.some(name => typeof name !== 'string' || !identifier.test(name) || name === meta.id || reservedIds.has(name)))) ||
     meta.schemaVersion !== 1 ||
     (meta.sdk !== undefined && (![2, 3].includes(meta.sdk) || runtime !== 'javascript' || api !== 3)) ||
     (meta.sourceDirectory !== undefined && (runtime === 'site-adapter' || typeof meta.sourceDirectory !== 'string' || meta.sourceDirectory !== id)) ||

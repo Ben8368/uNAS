@@ -2,7 +2,7 @@
 
 ## 独立发行
 
-uNAS 在同仓维护 Chrome 引导内核 WebKernel 和独立安装的用户态系统 WebOS。两者从 `0.0.1` 开始独立编号，扩展版本取自 `kernel/package.json`。开发版使用 `npm ci`、`npm run build` 生成 `dist/preview/WebOS-v0.0.1.pat` 和临时公钥 `preview.spki`。正式构建在受保护的 GitHub Actions 环境进行，签名资产从 GitHub Pages 下载。
+uNAS 在同仓维护 Chrome 引导内核 WebKernel 和独立安装的用户态系统 WebOS。两者从 `0.0.1` 开始独立编号，版本分别取自 `kernel/package.json` 和 `system/package.json`。开发版使用 `npm ci`、`npm run build` 生成 `dist/preview/WebOS-v<版本>.pat` 和临时公钥 `preview.spki`。正式构建在受保护的 GitHub Actions 环境进行，签名资产从 GitHub Pages 下载。
 
 | 产物 | 发布位置 | 包含内容 |
 | --- | --- | --- |

@@ -1,7 +1,24 @@
 import { searchUrl } from '../../drivers/xhs/service.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCSV, placesFromRows, exportCSV, makeJobs, navigateSearchTab, readUtf8File, jobFailureStatus } from '../../apps/auto-oai/src/workflow-data.ts';
+import { parseCSV, placeColumn, placeLines, precheckPlaces, placesFromRows, exportCSV, makeJobs, navigateSearchTab, readUtf8File, jobFailureStatus } from '../../apps/auto-oai/src/workflow-data.ts';
+
+test('预检合并粘贴和表格内容，区分空行、重复项及队列已有地点', () => {
+  const pasted = placeLines(' 西湖 \r\n \r外滩\n');
+  const file = placeColumn(parseCSV('编号,地点\n1,西湖\n2,\n3,"上海,外滩"\n4,西湖'));
+  assert.deepEqual(precheckPlaces(pasted.concat(file), [{ place: '外滩' }]), {
+    nonempty: 5, blank: 2, duplicate: 2, tooLong: 0, examples: [], queued: 1, fresh: ['西湖', '上海,外滩'],
+  });
+});
+test('预检按 Unicode 码点计数，超长地点去重后只预览前八项的前 30 字', () => {
+  const limit = '🌏'.repeat(300);
+  const long = Array.from({ length: 9 }, (_, index) => index + limit);
+  const check = precheckPlaces([limit, ...long, long[0]], []);
+  assert.deepEqual(check.fresh, [limit]);
+  assert.equal(check.tooLong, 9);
+  assert.equal(check.duplicate, 1);
+  assert.deepEqual(check.examples, long.slice(0, 8).map((_, index) => index + '🌏'.repeat(29) + '…'));
+});
 
 test('CSV header, quoted comma, and deduplication', () => {
   assert.deepEqual(placesFromRows(parseCSV('\uFEFF编号,地点\r\n1,"上海,外滩"\r\n2,东京塔\r\n3,东京塔')), ['上海,外滩', '东京塔']);

@@ -7,8 +7,42 @@ import test from 'node:test';
 import { assertAppCatalogAvailability, assertAppCatalogCurrent, assertAppReleaseAssets } from '../../scripts/system/app-release-health.mjs';
 import { assertAppCatalogUpdate, buildAppDistribution, buildNextAppDistribution, buildSampleDistribution, signAppDocument } from '../../scripts/system/build-app-distribution.mjs';
 import { sha256 } from '../../scripts/system/release-audit.mjs';
+import { compileSystem, signSystem } from '../../scripts/system/build-system.mjs';
+import { checkPrecheckMigration } from '../../scripts/system/check-precheck-migration.mjs';
 
 const readBody = bytes => JSON.parse(Buffer.from(JSON.parse(bytes).body, 'base64'));
+
+test('撤下旧预检入口前须能下载已签名且由 AutoOAI 承接预检的稳定镜像', async t => {
+  const output = await mkdtemp(join(tmpdir(), 'unas-precheck-'));
+  t.after(() => rm(output, { recursive: true, force: true }));
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  await buildAppDistribution({ key: privateKey, sequence: 2, output });
+  const next = readBody(await readFile(join(output, 'catalog.json')));
+  const prior = { apps: [{ id: 'place-list' }] };
+  const { version } = JSON.parse(await readFile('system/package.json'));
+  const system = await compileSystem();
+  const sign = (payload, tag = version) => signSystem(payload, privateKey, { version: tag, sequence: 1 });
+  const stable = sign(system);
+  const check = ({ channel, pat }) => checkPrecheckMigration(prior, next, publicKey, path => {
+    if (path === 'os-stable/channel.json') return channel;
+    assert.equal(path, `os-v${version}/WebOS-v${version}.pat`);
+    return String(pat);
+  });
+  await check(stable);
+  const future = signSystem(system, privateKey, { version, sequence: 2, issued: Date.now() + 60000 });
+  await assert.rejects(check(future), /请先在 Pages 发布/);
+  await assert.rejects(check(sign(system, '0.0.1')), /WebOS 0\.0\.2/);
+  await assert.rejects(check({ ...stable, channel: stable.channel.replace('system-v1', 'other') }), /签名无效/);
+  await assert.rejects(check({ ...stable, pat: JSON.stringify({ channel: stable.channel, payload: '{}' }) }), /不一致/);
+  const workflow = system.modules.find(module => module.id === 'location-check');
+  await assert.rejects(check(sign({ modules: [{ ...workflow, capabilities: [] }] })), /缺少与目录兼容的 AutoOAI/);
+  delete workflow.replaces;
+  await assert.rejects(check(sign(system)), /缺少与目录兼容的 AutoOAI/);
+  const noRead = () => assert.fail('无迁移时不应下载镜像');
+  await checkPrecheckMigration(prior, prior, publicKey, noRead);
+  await checkPrecheckMigration(next, next, publicKey, noRead);
+  await assert.rejects(checkPrecheckMigration(prior, { apps: [] }, publicKey, noRead), /必须提供可用的 AutoOAI/);
+});
 
 test('signed catalog binds the versioned app assets and omits a revoked version', async t => {
   const root = await mkdtemp(join(tmpdir(), 'core-app-signing-'));
@@ -58,30 +92,26 @@ test('signed catalog binds the versioned app assets and omits a revoked version'
   const bundles = await buildAppDistribution({ ...options, sequence: 3, revokedManifestDigests: [] });
   const versions = new Map([['location-check', '0.0.3'], ['doubao-adapter', '0.0.3']]);
   assert.ok(bundles.every(({ entry }) => entry.version === (versions.get(entry.id) ?? '0.0.1') && entry.requirements.minimumHostVersion === '0.0.1'));
-  assert.deepEqual(bundles.map(bundle => bundle.entry.id), ['creative-image', 'doubao-adapter', 'fetcher', 'location-check', 'place-list', 'sandbox-sample', 'tec-creative', 'workspace-settings', 'xhs-adapter']);
+  assert.deepEqual(bundles.map(bundle => bundle.entry.id), ['creative-image', 'doubao-adapter', 'fetcher', 'location-check', 'sandbox-sample', 'tec-creative', 'workspace-settings', 'xhs-adapter']);
   assert.deepEqual(document(await readFile(catalogFile)).workspace,
-    { kernelApi: 1, osApi: 1, title: 'uNAS', apps: ['place-list', 'sandbox-sample'],
+    { kernelApi: 1, osApi: 1, title: 'uNAS', apps: ['sandbox-sample'],
       workflows: ['creative-image', 'doubao-adapter', 'location-check', 'tec-creative', 'xhs-adapter'] });
   const byId = new Map(bundles.map(bundle => [bundle.entry.id, bundle]));
-  const places = byId.get('place-list');
-  const script = await readFile(join(root, places.tag, 'app.js'), 'utf8');
-  assert.ok(!script.includes(await readFile('sdk/syscall.js', 'utf8')));
-  const wpk = await readFile(join(root, places.tag, 'place-list.wpk'));
-  assert.equal(hash(wpk),places.entry.wpkSha256);
-  assert.equal(JSON.parse(wpk).source,script);
-  assert.equal(hash(JSON.parse(wpk).manifestText),places.entry.manifestSha256);
-  assert.deepEqual(places.entry.requirements, { minimumHostVersion: '0.0.1', runtime: 'javascript',
-    hostApiVersion: 3, capabilities: ['input.text'], hosts: ['full', 'standalone'] });
-  assert.equal(document(await readFile(join(root, places.tag, 'app-manifest.json'))).minimumHostVersion, '0.0.1');
   assert.deepEqual(byId.get('location-check').entry.requirements.hosts, ['full', 'standalone']);
-  const download = byId.get('fetcher');
   const location = byId.get('location-check');
   const securityCenter = byId.get('sandbox-sample');
-  const files = byId.get('workspace-settings');
   assert.deepEqual(document(await readFile(catalogFile)).apps, bundles.map(bundle => bundle.entry));
   assert.equal(securityCenter.entry.title, '安全中心');
   const sdkSource = await readFile(join(root, securityCenter.tag, 'app.js'));
   const sdkPackage = document(await readFile(join(root, securityCenter.tag, 'app-manifest.json')));
+  const wpk = await readFile(join(root, securityCenter.tag, 'sandbox-sample.wpk'));
+  const { source: packedSource, manifestText } = JSON.parse(wpk);
+  assert.equal(hash(wpk), securityCenter.entry.wpkSha256);
+  assert.equal(packedSource, sdkSource.toString());
+  assert.equal(hash(manifestText), securityCenter.entry.manifestSha256);
+  assert.deepEqual(securityCenter.entry.requirements, { minimumHostVersion: '0.0.1', runtime: 'javascript',
+    hostApiVersion: 3, capabilities: ['host.capabilities', 'sample.records'], hosts: ['full', 'standalone'] });
+  assert.equal(sdkPackage.minimumHostVersion, '0.0.1');
   assert.equal(sdkPackage.hostApiVersion, 3);
   assert.deepEqual(sdkPackage.capabilities, ['host.capabilities', 'sample.records']);
   assert.equal(sdkPackage.entry.sha256, hash(sdkSource));
@@ -254,18 +284,22 @@ test('app catalog publication rejects stale signed catalogs and preserves all pu
   assertAppCatalogUpdate(undefined, first, publicKey);
   const firstDocument = readBody(first);
   assert.equal(firstDocument.previousCatalogSha256, null);
-  const invalidView = structuredClone(firstDocument);
-  invalidView.apps.find(app => app.id === 'place-list').view.rows = 0;
-  assert.throws(() => assertAppCatalogUpdate(undefined, signAppDocument(invalidView, privateKey), publicKey), /界面描述/);
+  const inputCatalog = structuredClone(firstDocument);
+  const inputApp = inputCatalog.apps.find(app => app.id === 'sandbox-sample');
+  inputApp.requirements.capabilities = ['input.text'];
+  inputApp.view = { version: 1, placeholder: '输入文本', rows: 6 };
+  assertAppCatalogUpdate(undefined, signAppDocument(inputCatalog, privateKey), publicKey);
+  inputApp.view.rows = 0;
+  assert.throws(() => assertAppCatalogUpdate(undefined, signAppDocument(inputCatalog, privateKey), publicKey), /界面描述/);
   for (const patch of [{ kernelApi: 2 }, { osApi: 2 }, { apps: ['missing'] }, { apps: ['location-check'] },
-    { workflows: ['place-list'] }, { workflows: ['fetcher'] }, { apps: ['place-list', 'place-list'] }]) {
+    { workflows: ['sandbox-sample'] }, { workflows: ['fetcher'] }, { apps: ['sandbox-sample', 'sandbox-sample'] }]) {
     const invalid = signAppDocument({ ...firstDocument, workspace: { ...firstDocument.workspace, ...patch } }, privateKey);
     assert.throws(() => assertAppCatalogUpdate(undefined, invalid, publicKey), /工作台入口/);
   }
   for (const patch of [{ hosts: [] }, { hosts: ['full', 'full'] }, { capabilities: ['system.displays'] },
-    { minimumHostVersion: '0.2.4' }, { hostApiVersion: 0 }, { capabilities: ['input.text', 'input.text'] }]) {
+    { minimumHostVersion: '0.2.4', capabilities: ['input.text'] }, { hostApiVersion: 0 }, { capabilities: ['input.text', 'input.text'] }]) {
     const invalid = structuredClone(firstDocument);
-    Object.assign(invalid.apps.find(app => app.id === 'place-list').requirements, patch);
+    Object.assign(invalid.apps.find(app => app.id === 'sandbox-sample').requirements, patch);
     assert.throws(() => assertAppCatalogUpdate(undefined, signAppDocument(invalid, privateKey), publicKey), /兼容性声明/);
   }
   for (const entry of firstDocument.apps) {
