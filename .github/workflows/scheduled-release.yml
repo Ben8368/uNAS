@@ -68,21 +68,11 @@ jobs:
           set -euo pipefail
           releases="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100")"
           if jq -e --arg tag "$TAG" 'any(.[][]; .tag_name == $tag)' <<<"$releases" >/dev/null; then
-            release_json="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG")"
-            jq -e '(.draft == false) and (.prerelease == false) and ([.assets[].name] | index("release-ready.json") == null)' <<<"$release_json" >/dev/null || {
-              echo "日期 Release $TAG 已完成或不是公开 Release。" >&2
+            target="$(gh release view "$TAG" --json targetCommitish,isDraft,isPrerelease --jq '.targetCommitish + " " + (.isDraft|tostring) + " " + (.isPrerelease|tostring)')"
+            [[ "$target" == "$GITHUB_SHA false false" ]] || {
+              echo "日期 Release $TAG 已存在但不是当前 main 提交的公开 Release。" >&2
               exit 1
             }
-            prior_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)"
-            if [[ "$prior_sha" != "$GITHUB_SHA" ]]; then
-              comparison="$(gh api "repos/$GITHUB_REPOSITORY/compare/$prior_sha...$GITHUB_SHA" --jq .status)"
-              [[ "$comparison" == ahead ]] || {
-                echo "日期 Release $TAG 的提交不是当前 main 的祖先。" >&2
-                exit 1
-              }
-              gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null
-              gh release edit "$TAG" --target "$GITHUB_SHA" --notes "源码提交 $GITHUB_SHA"
-            fi
           else
             gh release create "$TAG" --target "$GITHUB_SHA" --title "uNAS $TAG" --notes "源码提交 $GITHUB_SHA" --latest=false
           fi

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 const day = 24 * 60 * 60 * 1000;
 
-export const cadenceAnchor = '2026-12-18';
+export const cadenceAnchor = '2026-12-16';
 
 export function releaseDate(createdAt) {
   const time = Date.parse(createdAt);
