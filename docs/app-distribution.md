@@ -8,7 +8,7 @@
 
 ## 地点清单预检迁移
 
-AutoOAI 的预检界面随 WebOS 镜像交付。先在 WebOS 周期日发布包含该功能的日期 Release，等 Pages 部署完成，在「AutoOAI → 物料准备」确认粘贴地点后出现本地预检结果，再发布移除 `place-list` 的应用目录。发布任务会从 Pages 回读签名通道和 PAT，核对镜像版本、摘要、撤销状态及 AutoOAI 工作流。检查失败时保留原目录。
+AutoOAI 的预检界面随 WebOS 镜像交付。Pages 组装时读取已部署的签名应用目录。若新版目录移除了 `place-list`，工作流会核对本次部署所带的 WebOS 通道和 PAT，确认版本、签名、摘要、撤销状态及兼容的 AutoOAI 工作流。检查通过后，镜像和应用目录一起上线。部署后可在「AutoOAI → 物料准备」粘贴地点，验证本地预检结果。
 
 AutoOAI 在 PAT 模块中用 `replaces: ["place-list"]` 声明已承接预检功能。此字段仅供发布检查使用，不迁移权限、安装状态或用户数据。
 

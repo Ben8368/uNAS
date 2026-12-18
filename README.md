@@ -74,8 +74,8 @@ npm run build:kernel
 
 以下步骤以日期 Release 为入口。版本号仍分别来自各组件源码清单。
 
-1. **日期 Release。** `uNAS 定期发布` 每天从 `main` 创建 `YYYY-MM-DD` Release。每次都上传应用和驱动；7 天周期日再上传 WebOS；28 天周期日再上传 WebKernel。
+1. **日期 Release。** 按[定期发布说明](docs/scheduled-release.md)配置签名环境。工作流每天从 `main` 创建 `YYYY-MM-DD` Release，上传应用和驱动。首次和每 7 天的周期日上传 WebOS，每 28 天的周期日上传 WebKernel。
 2. **Core。** 发布 Core Release `core-v0.0.1`，通过 `core-release` 环境审批，确认工作流回读复核了 `core.wasm`、`runtime-manifest.json` 和 `runtime-manifest.sig`。`latestCoreVersion` 已为 `0.0.1` 时无需改动。后续版本在 Core 发布复核通过后更新该字段。
-3. **上线验收。** 确认 **Deploy uNAS downloads** 和 **Verify published releases** 均通过。Pages 会从最新日期 Release 组装 `registry/`、系统通道和 WebKernel 下载索引。
+3. **上线验收。** 确认定期发布中的 **Deploy uNAS downloads** 和独立的 **Verify published releases** 均通过。Pages 从已完成的日期 Release 组装 `registry/`、系统通道和 WebKernel 下载索引。
 
 签名环境、公钥及发布检查见 [WebKernel](docs/webkernel.md)、[WebOS](docs/webos.md)和[系统协议](docs/architecture.md)。预计公开下载地址为 `https://ben8368.github.io/uNAS/`。桌面在扩展沙箱运行，正式镜像交付编译后的客户端资源。客户端运行产物可以被分析。源码采用 [AGPL-3.0-only](LICENSE)，对外发行前需落实对应源码的提供方式。

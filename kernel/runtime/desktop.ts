@@ -1,4 +1,4 @@
-import { extensionReleasePage } from '../security/release-source';
+import type { checkExtensionUpdate } from '../loader/extension-updates';
 import { mount } from './frame';
 import type { Image } from '../loader/image';
 import { invoke } from '../ipc/workspace-ipc';
@@ -35,9 +35,9 @@ export function desktop(image: Image) {
         case 'system.extension-update':
           return invoke('kernel.' + method.slice(7), { value: a });
         case 'system.open-update': {
-          const update = await invoke<{ version: string }>('kernel.extension-update');
+          const update = await invoke<Awaited<ReturnType<typeof checkExtensionUpdate>>>('kernel.extension-update');
           if (!update || update.version !== a) throw new Error('更新版本已变化。');
-          await chrome.tabs.create({ url: extensionReleasePage(update.version) });
+          await chrome.tabs.create({ url: update.releasePage });
           return;
         }
         case 'system.core':

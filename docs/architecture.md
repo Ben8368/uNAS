@@ -4,14 +4,14 @@
 
 uNAS 在同仓维护 Chrome 引导内核 WebKernel 和独立安装的用户态系统 WebOS。两者从 `0.0.1` 开始独立编号，版本分别取自 `kernel/package.json` 和 `system/package.json`。开发版使用 `npm ci`、`npm run build` 生成 `dist/preview/WebOS-v<版本>.pat` 和临时公钥 `preview.spki`。正式构建在受保护的 GitHub Actions 环境进行，签名资产从 GitHub Pages 下载。
 
-| 产物 | 发布位置 | 包含内容 |
+| 产物 | GitHub Release 标签 | Pages 下载坐标 |
 | --- | --- | --- |
-| 内核 ZIP 和签名 | `v<version>` | MV3、引导、恢复、包管理、授权、HAL |
-| 系统 PAT | `os-v<version>` | 桌面、应用中心、内置模块和驱动代码、服务、主题与资源 |
-| 系统索引 | `os-stable/channel.json` | 镜像携带的同一份签名清单 |
-| 独立 WPK | `app-<id>-v<version>/<id>.wpk` | 应用清单和受签名约束的 JS 或 JSON 入口 |
-| 系统补丁 | `os-v<version>/from-<旧摘要>.patch` | 基准镜像摘要和发生变化的载荷段 |
-| Core | `core-v<Cargo 版本>` | Wasm、运行清单与签名 |
+| 内核 ZIP 和签名 | `YYYY-MM-DD` | `YYYY-MM-DD/WebKernel-v<version>.zip` 及其签名 |
+| 系统 PAT | `YYYY-MM-DD` | `YYYY-MM-DD/WebOS-v<version>.pat`，兼容 `os-v<version>/WebOS-v<version>.pat` |
+| 系统索引 | `YYYY-MM-DD` | `os-stable/channel.json` |
+| 独立 WPK | `YYYY-MM-DD` | `YYYY-MM-DD/<id>.wpk`，兼容 `app-<id>-v<version>/<id>.wpk` |
+| 系统补丁 | `YYYY-MM-DD` | `YYYY-MM-DD/from-<旧摘要>.patch`，兼容 `os-v<version>/from-<旧摘要>.patch` |
+| Core | `core-v<Cargo 版本>` | `v<Cargo 版本>/` 下的 Wasm、运行清单和签名 |
 
 ## 安装和回退
 

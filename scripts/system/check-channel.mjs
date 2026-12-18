@@ -13,6 +13,11 @@ export function checkChannel(previous, next, key) {
       item.schemaVersion !== 1 ||
       item.type !== 'system-image' ||
       !Number.isSafeInteger(item.sequence) ||
+      item.sequence < 1 ||
+      !Number.isSafeInteger(item.issued) ||
+      !Number.isSafeInteger(item.expires) ||
+      item.expires <= item.issued ||
+      item.expires - item.issued > 180 * 86400000 ||
       item.releaseTag !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(item.releaseTag) ||
       !Array.isArray(item.revoked)
     )

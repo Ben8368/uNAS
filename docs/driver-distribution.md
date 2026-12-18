@@ -32,4 +32,4 @@ uNAS 使用两种驱动包。工作流通过清单声明站点适配包作为必
 2. 更新 `drivers/xhs/driver.json` 的配置和版本。`uNAS 定期发布` 每天从 `main` 读取最近一条日期 Release 的目录，递增序号并继承撤销摘要。
 3. 工作流将签名 `driver.json` 和 `drivers.json` 一起上传到当天的日期 Release，Pages 工作流校验后公开目录和资产。
 
-独立驱动目录最长有效 30 天。要撤销驱动，在签发输入 `revoked_digests` 补充驱动资产的 SHA-256，并提高目录序号。WebKernel 会验证目录与资产的签名和摘要，验证失败时暂停搜索。
+独立驱动目录最长有效 30 天。要撤销驱动，将驱动资产的 SHA-256 加入仓库变量 `DRIVER_CATALOG_REVOKED_DIGESTS` 的 JSON 数组，再从 `main` 运行「uNAS 定期发布」。工作流自动递增目录序号并继承已发布的撤销摘要。同日已签发时，变更在下一日期 Release 生效。WebKernel 会验证目录与资产的签名和摘要，验证失败时暂停搜索。

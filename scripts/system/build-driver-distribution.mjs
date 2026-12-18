@@ -98,12 +98,15 @@ export async function buildNextDriverDistribution(options, published) {
   if (!(options.sequence > prior.sequence)) throw new Error('The new driver catalog sequence must exceed the published sequence.');
   const requested = options.revokedDigests ?? [];
   if (!Array.isArray(requested)) throw new Error('A JSON list of revoked driver digests is required.');
-  return buildDriverDistribution({
+  const result = await buildDriverDistribution({
     ...options,
-    releaseTag: process.env.RELEASE_TAG,
     previousCatalogSha256: published === undefined ? null : sha256(published),
     revokedDigests: [...new Set([...prior.revokedDigests, ...requested])],
   });
+  if (prior.driver?.version === result.driver.version && prior.driver.sha256 !== result.driver.sha256) {
+    throw new Error('已发布驱动的相同版本不能改变字节，请升级驱动版本。');
+  }
+  return result;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -121,9 +124,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (!published) published = await readFile(new URL('../../registry/drivers.json', import.meta.url)).catch(error => {
     if (error.code !== 'ENOENT') throw error;
   });
-  const sequence = Number(process.env.DRIVER_CATALOG_SEQUENCE);
+  const sequence = process.env.RELEASE_TAG && process.env.DRIVER_CATALOG_SEQUENCE === undefined
+    ? readDriverCatalog(published, publicKey).sequence + 1 : Number(process.env.DRIVER_CATALOG_SEQUENCE);
   const { tag, driver } = await buildNextDriverDistribution({
-    key, sequence,
+    key, sequence, releaseTag: process.env.RELEASE_TAG,
+    now: process.env.BUNDLE_ISSUED_AT ? Date.parse(process.env.BUNDLE_ISSUED_AT) : undefined,
     revokedDigests: JSON.parse(process.env.DRIVER_CATALOG_REVOKED_DIGESTS || '[]'), output: 'dist/drivers',
   }, published);
   await reportRelease({

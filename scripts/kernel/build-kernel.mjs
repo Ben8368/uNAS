@@ -68,14 +68,15 @@ if (isRelease) {
   if (GITHUB_EVENT_NAME === 'release' && GITHUB_EVENT_PATH) {
     const event = JSON.parse(await readFile(GITHUB_EVENT_PATH, 'utf8'));
     if (event.action === 'published') release = event.release;
-  } else if (GITHUB_EVENT_NAME === 'workflow_dispatch' && process.env.KERNEL_RELEASE_PATH
+  } else if ((GITHUB_EVENT_NAME === 'workflow_dispatch' || (GITHUB_EVENT_NAME === 'schedule' && scheduled))
+      && process.env.KERNEL_RELEASE_PATH
       && (scheduled || process.env.GITHUB_REF === 'refs/tags/' + releaseTag)) {
     const record = JSON.parse(await readFile(process.env.KERNEL_RELEASE_PATH, 'utf8'));
     if (record.tag_name === releaseTag && record.target_commitish === process.env.GITHUB_SHA) release = record;
   }
-  const releasedAt = Date.parse(release?.published_at ?? (scheduled ? release?.created_at : undefined));
+  const releasedAt = Date.parse(release?.published_at);
   if (
-    (!scheduled && release?.draft !== false) ||
+    release?.draft !== false ||
     release?.prerelease !== false ||
     release?.tag_name !== releaseTag ||
     !Number.isSafeInteger(release?.id) ||

@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { checkFiles, kernelVersion, planRelease, registerKernel } from '../scripts/scheduled-release.mjs';
+import { registerKernelRelease, selectKernelVersion } from '../scripts/register-kernel-release.mjs';
+import { assertKernelReleaseHealth } from '../scripts/system/kernel-release-health.mjs';
 import { buildBundle } from '../scripts/system/build-bundle.mjs';
 import { buildAppDistribution, signAppDocument } from '../scripts/system/build-app-distribution.mjs';
 import { buildDriverDistribution } from '../scripts/system/build-driver-distribution.mjs';
@@ -26,6 +28,22 @@ test('按北京时间以发行锚点计算每日、每 7 天和每 28 天周期'
     assert.equal(plan.system, kind === 'kernel' || kind === 'system');
     assert.equal(plan.kernelCadence, kind === 'kernel');
   }
+});
+
+test('日期内核发行复用登记版本并核对授权窗口与撤销状态', () => {
+  const release = { tag_name: '2027-01-13', id: 42, draft: false, prerelease: false, published_at: '2027-01-12T19:17:00Z' };
+  const config = { releaseWindows: { '0.0.1': '2026-12-16T03:28:08.000Z' },
+    releaseBuildIds: { '0.0.1': 'github-release-41' }, releaseTags: { '0.0.1': 'v0.0.1' }, revokedBuildIds: [] };
+  assert.equal(selectKernelVersion(config, '0.0.1', release), '0.0.2');
+  registerKernelRelease(config, '0.0.2', release);
+  assert.equal(selectKernelVersion(config, '0.0.1', release), '0.0.2');
+  assert.equal(config.releaseWindows['0.0.1'], '2026-12-16T03:28:08.000Z');
+  const meta = { version: '0.0.2', releaseTag: release.tag_name, buildId: 'github-release-42',
+    releasedAt: '2027-01-12T19:17:00.000Z', expiresAt: '2027-02-11T19:17:00.000Z' };
+  assert.equal(assertKernelReleaseHealth(config, release, meta, Date.parse(meta.expiresAt) - 1).remaining, 1);
+  assert.throws(() => assertKernelReleaseHealth(config, release, meta, Date.parse(meta.expiresAt)), /到期/);
+  config.revokedBuildIds.push(meta.buildId);
+  assert.throws(() => assertKernelReleaseHealth(config, release, meta, Date.parse(meta.releasedAt)), /撤销/);
 });
 
 test('内核版本保留预先指定的版本，自动递增已登记版本，禁止覆盖首次记录', () => {

@@ -208,9 +208,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (error.code !== 'ENOENT') throw error;
     return undefined;
   });
-  const sequence = Number(process.env.APP_CATALOG_SEQUENCE);
+  const sequence = process.env.RELEASE_TAG && process.env.APP_CATALOG_SEQUENCE === undefined
+    ? readAppCatalog(published, previous ? [publicKey, previous] : [publicKey]).sequence + 1
+    : Number(process.env.APP_CATALOG_SEQUENCE);
   const bundles = await buildNextAppDistribution({
-    key, sequence,
+    key, sequence, now: process.env.BUNDLE_ISSUED_AT ? Date.parse(process.env.BUNDLE_ISSUED_AT) : undefined,
     releaseTag: process.env.RELEASE_TAG,
     revokedManifestDigests: JSON.parse(process.env.APP_CATALOG_REVOKED_DIGESTS || '[]'), output: 'dist/apps',
   }, published, previous);

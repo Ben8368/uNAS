@@ -32,7 +32,7 @@ export function createReleaseSource(settings: Omit<typeof config, 'pagesBase'> &
     },
     extensionReleasePage(version: string, tag?: string) {
       const target = segment(tag || 'v' + version);
-      if (pagesBase && !tag) return `${pagesBase}#kernel-v${segment(version)}`;
+      if (pagesBase) return `${pagesBase}#kernel-${target}`;
       return `https://github.com/${extensionRepository}/releases/tag/${target}`;
     },
     acceptsAsset(source: string) {
