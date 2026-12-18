@@ -8,6 +8,7 @@ import { assertCoreReady, invokeCore } from '../loader/core-client';
 import { siteCall } from './sites';
 import { downloadSignedFile } from '../security/signed-distribution';
 import { releaseSource } from '../security/release-source';
+import { appendDiagnostic } from '../hal/diagnostics';
 
 const driverFenceKey = 'signedDriverCatalogFenceV1';
 type DriverFence = { sequence: number; digest: string; expires: number; enabled: boolean; revokedDigests: string[] };
@@ -149,6 +150,8 @@ async function syscall({ digest, method, args }: any) {
       return assertCoreReady(a);
     case 'system.wasm':
       return invokeCore(a, b);
+    case 'diagnostics.write':
+      return appendDiagnostic(a, image.system.modules.map(module => module.id));
     case 'packages.authorize':
       return authorizeLaunch(a, b);
     default:

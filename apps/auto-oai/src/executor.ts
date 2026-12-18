@@ -9,6 +9,7 @@ import type { VisionAdapter, SearchAdapter } from '@webos/driver-sdk/contracts';
 import { originalFilter, resolveSelection, type filterDriver, type sourceDriver } from './drivers';
 import { generateImages, generationInputs, generationImage, imageHash, type SaveGenerationReceipt } from './generation';
 import type { ImageFile } from '@webos/driver-sdk/page';
+import { recordDiagnostic } from '@webos/runtime-sdk/diagnostic-writer';
 
 export const taskServices = { ...sites, assertCoreReady, getCorePrompt, parseCoreReply, getLocationWorkflow, getSiteAdapter };
 type Vision = ReturnType<typeof filterDriver>;
@@ -99,7 +100,10 @@ export async function executePlace(job: Job, settings: Settings, save: Checkpoin
         case 'read-images': {
           await save({ phase: 'images' });
           for (const [index, cover] of job.sources.entries()) {
-            let image = await readImage(cover, index, signal);
+            let image = await readImage(cover, index, signal).catch(error => {
+              if (!signal.aborted) recordDiagnostic({ module: search.id, event: 'image-read-failed', level: 'error', code: 'image-download' });
+              throw error;
+            });
             if (generation) { image = await generationImage(image, index); generationImages.push(image); }
             clipboard.copy(image);
           }

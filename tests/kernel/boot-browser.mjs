@@ -6,7 +6,7 @@ import { createHash, sign, generateKeyPairSync } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { writeFile, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { writeFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
 const repo = 'https://ben8368.github.io/uNAS/releases/download/';
@@ -17,6 +17,7 @@ const json = async (file) => JSON.parse(await readFile(file, 'utf8'));
 
 const endpoint = 'https://so.xiaohongshu.com/api/sns/web/v2/search/notes';
 const place = "St. John's";
+const blockedPlace = '北京 夜景';
 const notes = Array.from({ length: 5 }, (_, index) => ({
   id: String(index).padStart(24, '0'), model_type: 'note',
   note_card: { type: 'normal', display_title: '测试笔记' + index, cover: { url_default: 'https://img.xhscdn.com/' + index + '.webp' } },
@@ -193,6 +194,18 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
   const manifest = await json(join(dir, 'manifest.json'));
   manifest.host_permissions.push(...payload.modules.flatMap((m) => m.origins || []));
   await writeFile(join(dir, 'manifest.json'), JSON.stringify(manifest));
+  const readerDir = join(temp, 'diagnostic-reader');
+  await mkdir(readerDir);
+  const readerKey = pub(key());
+  const readerId = hash(Buffer.from(readerKey, 'base64')).slice(0, 32).replace(/./g, digit =>
+    String.fromCharCode(97 + Number.parseInt(digit, 16)));
+  await writeFile(join(readerDir, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: '诊断测试', version: '1.0',
+    key: readerKey, background: { service_worker: 'reader.js' } }));
+  await writeFile(join(readerDir, 'read.html'), '<meta charset="utf-8">诊断测试');
+  await writeFile(join(readerDir, 'reader.js'), `chrome.runtime.onMessage.addListener(({ target, options }, sender, respond) => {
+    chrome.runtime.sendMessage(target, { type: 'unas.logs.read.v1', ...options }).then(respond, error => respond({ error: error.message }));
+    return true;
+  });`);
   const photo = await readFile(join(root, 'system/resources/static/wallpaper.webp'));
   context = await chromium.launchPersistentContext(join(temp, 'profile'), {
     headless: true,
@@ -202,12 +215,13 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     args: [
       '--no-proxy-server',
       '--host-resolver-rules=MAP * ~NOTFOUND',
-      '--disable-extensions-except=' + dir,
-      '--load-extension=' + dir,
+      '--disable-extensions-except=' + [dir, readerDir].join(','),
+      '--load-extension=' + [dir, readerDir].join(','),
     ],
-    viewport: { width: 1024, height: 720 },
+    viewport: process.env.BOOT_PREVIEW ? { width: 1280, height: 900 } : { width: 1024, height: 720 },
   });
-  const sw = context.serviceWorkers()[0] || (await context.waitForEvent('serviceworker'));
+  const isKernel = worker => worker.url().endsWith('/background.js');
+  const sw = context.serviceWorkers().find(isKernel) || await context.waitForEvent('serviceworker', isKernel);
   const url = sw.url().replace('background.js', 'workspace.html');
   const page = await context.newPage();
   page.on('pageerror', (e) => console.log(e.message));
@@ -227,7 +241,9 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     if (assets.has(url)) return route.fulfill({ body: assets.get(url) });
     if (url === endpoint) {
       const request = route.request().postDataJSON();
-      assert.equal(request.keyword, place, JSON.stringify(request));
+      assert.ok([place, blockedPlace].includes(request.keyword));
+      if (request.keyword === blockedPlace && request.page === 1) return route.fulfill({ status: 429,
+        json: { code: 1, success: false }, headers: { 'access-control-allow-origin': '*' } });
       return route.fulfill({ json: { code: 0, success: true, data: { items: request.page === 1 ? notes : [] } },
         headers: { 'access-control-allow-origin': '*' } });
     }
@@ -316,12 +332,30 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
   await page.goto(url);
   await ready();
   page.setDefaultTimeout(6000);
+  const reader = await context.newPage();
+  await reader.goto(`chrome-extension://${readerId}/read.html`);
+  const readLogs = (options = {}) => reader.evaluate(({ target, options }) =>
+    chrome.runtime.sendMessage({ target, options }), { target: new URL(url).hostname, options });
+  assert.deepEqual(await readLogs(), { ok: false, error: 'not-authorized' });
+  await page.bringToFront();
+  await frame.locator('#desktop-system-logs').click();
+  const logs = frame.getByRole('region', { name: '日志', exact: true });
+  await logs.getByText('暂无日志', { exact: true }).waitFor();
+  await logs.getByRole('button', { name: '更多' }).click();
+  await logs.getByRole('button', { name: '扩展连接' }).click();
+  await logs.getByLabel('获准读取日志的扩展 ID').fill(readerId);
+  await logs.getByRole('button', { name: '保存授权' }).click();
+  await logs.getByRole('button', { name: '撤销授权' }).waitFor();
+  await logs.getByRole('button', { name: '关闭', exact: true }).click();
+  assert.deepEqual(await readLogs(), { ok: true, entries: [] });
+  await logs.getByRole('button', { name: '关闭日志' }).click();
   await frame.locator('.icon-grid button').first().click();
   for (const name of ['小红书', '豆包', 'AutoOAI', '安全中心']) {
     await frame.getByLabel('安装' + name, { exact: true }).click();
     await frame.getByRole('button', { name: /^(授权并安装|确认安装)$/ }).click();
     await frame.getByLabel('安装' + name, { exact: true }).waitFor({ state: 'detached' });
   }
+  assert.equal(await frame.locator('.signed-app-card').filter({ hasText: /^日志/ }).count(), 0);
   await frame
     .locator('.signed-app-card')
     .filter({ hasText: '安全中心' })
@@ -350,11 +384,106 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
   await appWindow.getByLabel('附加要求').fill("John's");
   await addPlaces.click();
   await appWindow.getByLabel('物料来源').selectOption('xhs-adapter');
-  await appWindow.getByText('收集物料').click();
-  await appWindow.locator('summary').filter({ hasText: 'St. · 完成' }).waitFor({ timeout: 15000 }).catch(async error => {
-    await appWindow.locator('summary').filter({ hasText: 'St. · 失败' }).click({ timeout: 1500 }).catch(() => {});
-    throw new Error(await appWindow.innerText(), { cause: error });
+  await sw.evaluate(() => {
+    const set = chrome.storage.local.set.bind(chrome.storage.local);
+    const stalled = new Promise(resolve => {
+      globalThis.releaseDiagnosticWrite = () => {
+        chrome.storage.local.set = set;
+        resolve();
+      };
+    });
+    chrome.storage.local.set = async values => {
+      if (Object.hasOwn(values, 'webkernel:diagnostics:v1')) {
+        globalThis.diagnosticWriteWaiting = true;
+        await stalled;
+      }
+      return set(values);
+    };
   });
+  try {
+    await appWindow.getByText('收集物料').click();
+    await appWindow.locator('summary').filter({ hasText: 'St. · 完成' }).waitFor({ timeout: 15000 }).catch(async error => {
+      await appWindow.locator('summary').filter({ hasText: 'St. · 失败' }).click({ timeout: 1500 }).catch(() => {});
+      throw new Error(await appWindow.innerText(), { cause: error });
+    });
+    assert.ok(await sw.evaluate(() => globalThis.diagnosticWriteWaiting));
+    assert.ok(!context.pages().some(tab => tab.url().startsWith('https://www.xiaohongshu.com/')));
+  } finally {
+    await sw.evaluate(() => globalThis.releaseDiagnosticWrite());
+  }
+  await frame.getByRole('button', { name: '显示桌面' }).click();
+  await frame.locator('#desktop-system-logs').click();
+  await logs.getByText('已匹配五张图文封面', { exact: false }).waitFor();
+  const moduleFilter = logs.getByLabel('模块', { exact: true });
+  await moduleFilter.selectOption('xhs-adapter');
+  assert.equal(await moduleFilter.inputValue(), 'xhs-adapter');
+  const levelFilter = logs.getByLabel('等级', { exact: true });
+  await levelFilter.selectOption('warning');
+  await logs.getByText('暂无符合条件的日志').waitFor();
+  await levelFilter.selectOption('all');
+  assert.equal(await logs.locator('tbody tr').count(), 3);
+  if (process.env.BOOT_PREVIEW) await page.screenshot({ path: join(process.env.BOOT_PREVIEW, 'logs.png') });
+  const first = await readLogs({ limit: 2 });
+  assert.deepEqual(first.entries.map(entry => entry.event), ['search-started', 'search-response']);
+  assert.equal(first.entries[1].status, 200);
+  const next = await readLogs({ after: first.entries[1].sequence });
+  assert.deepEqual(next.entries.map(entry => entry.event), ['search-completed']);
+  assert.ok(!JSON.stringify(first).includes(place));
+  await logs.getByRole('button', { name: '更多' }).click();
+  const exported = page.waitForEvent('download');
+  await logs.getByRole('button', { name: '导出 CSV' }).click();
+  const csv = await exported;
+  assert.equal(csv.suggestedFilename(), 'unas-logs.csv');
+  assert.match(await readFile(await csv.path(), 'utf8'), /已匹配五张图文封面/);
+  await csv.delete();
+  await sw.evaluate(async () => {
+    const key = 'webkernel:diagnostics:v1';
+    const { [key]: { sequence } } = await chrome.storage.local.get(key);
+    const entries = Array.from({ length: 300 }, (_, index) => ({
+      sequence: sequence + index + 1,
+      module: 'location-check',
+      event: 'task-failed',
+      level: 'error',
+      at: Date.now(),
+    }));
+    await chrome.storage.local.set({ [key]: { sequence: entries.at(-1).sequence, entries } });
+  });
+  await logs.getByRole('button', { name: '刷新日志' }).click();
+  await logs.getByText('暂无符合条件的日志').waitFor();
+  assert.equal(await moduleFilter.inputValue(), 'xhs-adapter');
+  await moduleFilter.selectOption('all');
+  await logs.getByText('共 300 项').waitFor();
+  const earlierDownloads = await sw.evaluate(async () => (await chrome.downloads.search({})).length);
+  await logs.getByRole('button', { name: '清空' }).click();
+  await logs.getByRole('button', { name: '确认清空' }).click();
+  await logs.getByText('暂无日志', { exact: true }).waitFor();
+  assert.deepEqual(await readLogs(), { ok: true, entries: [] });
+  const recovery = await context.newPage();
+  await recovery.goto(url + '#recovery');
+  await recovery.getByText('当前获准扩展 ' + readerId, { exact: true }).waitFor();
+  await page.bringToFront();
+  await logs.getByRole('button', { name: '更多' }).click();
+  await logs.getByRole('button', { name: '扩展连接' }).click();
+  await logs.getByRole('button', { name: '撤销授权' }).click();
+  await logs.getByRole('button', { name: '关闭', exact: true }).and(logs.locator('button:enabled')).waitFor();
+  await logs.locator('button:disabled').filter({ hasText: '撤销授权' }).waitFor();
+  assert.deepEqual(await readLogs(), { ok: false, error: 'not-authorized' });
+  await logs.getByLabel('获准读取日志的扩展 ID').fill(readerId);
+  await logs.getByRole('button', { name: '保存授权' }).click();
+  await logs.locator('button:enabled').filter({ hasText: '撤销授权' }).waitFor();
+  await recovery.bringToFront();
+  const recoveryRevoke = recovery.getByRole('button', { name: '撤销日志扩展授权' });
+  await recoveryRevoke.click();
+  await recovery.getByText(/授权已更改，请核对后重试/).waitFor();
+  assert.deepEqual(await readLogs(), { ok: true, entries: [] });
+  await recoveryRevoke.click();
+  await recovery.getByText('已撤销日志扩展授权', { exact: true }).waitFor();
+  assert.deepEqual(await readLogs(), { ok: false, error: 'not-authorized' });
+  await recovery.close();
+  await page.bringToFront();
+  await logs.getByRole('button', { name: '关闭日志' }).click();
+  await frame.getByRole('button', { name: '切换到AutoOAI', exact: true }).click();
+  await reader.close();
   await placeInput.fill('St.');
   await preview.getByText(/队列中已有 1 个/).waitFor();
   assert.ok(await addPlaces.isDisabled());
@@ -388,7 +517,7 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     assert.equal(await chat.evaluate(() => localStorage.getItem('fileChanged')), null);
     assert.deepEqual(await chat.evaluate(() => JSON.parse(localStorage.getItem('pastedNames'))),
       [1, 2, 3, 4, 5].map(index => 'image_' + index + '.webp'));
-    assert.equal(await sw.evaluate(async () => (await chrome.downloads.search({})).length), 0);
+    assert.equal(await sw.evaluate(async () => (await chrome.downloads.search({})).length), earlierDownloads);
     // 关闭桌面后，独立的后台应继续读取并持久化结果。
     await page.goto('about:blank');
     await chat.evaluate((token) => window.seedReply(token), sent[0].token);
@@ -429,6 +558,19 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     );
     throw error;
   }
+  await appWindow.getByLabel('物料来源').selectOption('xhs-adapter');
+  await appWindow.getByLabel('AI 筛选').selectOption('');
+  await placeInput.fill('北京');
+  await appWindow.getByLabel('附加要求').fill('夜景');
+  await addPlaces.click();
+  await appWindow.getByText('收集物料').click();
+  await appWindow.locator('summary').filter({ hasText: '北京 · 失败' }).waitFor({ timeout: 15000 });
+  await frame.getByRole('button', { name: '显示桌面' }).click();
+  await frame.locator('#desktop-system-logs').click();
+  await logs.getByText('收到搜索响应 · HTTP 429', { exact: true }).waitFor();
+  await logs.getByText(/搜索图片失败 · 响应无效/).waitFor();
+  await logs.getByRole('button', { name: '关闭日志' }).click();
+  assert.equal(sent.length, 1);
   assert.equal(downloads, 1);
   offline = true;
   await page.reload();

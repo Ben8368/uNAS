@@ -73,7 +73,7 @@ export function matchNotes(items: SearchItem[], records: any[][]): Cover[] {
   for (const { id, url, title } of items) {
     if (excluded.has(id)) continue;
     const noteUrl = links.get(id);
-    if (!noteUrl) break;
+    if (!noteUrl) continue;
     covers.push({ url, noteUrl, title });
     if (covers.length === 5) break;
   }

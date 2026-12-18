@@ -42,3 +42,24 @@ export const system = {
   },
 }
 export const openImageResult = (value: string) => invoke<void>('kernel.open-image-result', { value })
+
+export type DiagnosticEntry = {
+  at: number
+  sequence: number
+  module: string
+  event: string
+  level?: 'normal' | 'warning' | 'error'
+  code?: string
+  status?: number
+  durationMs?: number
+}
+
+export type DiagnosticConnection = { extensionId: string; reader: string; revision: string }
+
+export const diagnostics = {
+  read: () => invoke<DiagnosticEntry[]>('kernel.diagnostics.read'),
+  clear: () => invoke<void>('kernel.diagnostics.clear'),
+  connection: () => invoke<DiagnosticConnection>('kernel.diagnostics.connection'),
+  authorize: (reader: string, revision: string) =>
+    invoke<DiagnosticConnection & { updated: boolean }>('kernel.diagnostics.authorize', { value: { reader, revision } }),
+}

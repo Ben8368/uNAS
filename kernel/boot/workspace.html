@@ -23,8 +23,10 @@
   <footer>
     <button id="reset">重新演示</button>
     <button id="start">模拟系统安装</button>
+    <button id="revoke-log-reader" type="button" aria-describedby="log-reader-status" hidden>撤销日志扩展授权</button>
     <input type="file" accept=".pat" hidden>
   </footer>
+  <div id="log-reader-status" role="status" hidden></div>
 </main>
 <script src="workspace.js"></script>
 </html>

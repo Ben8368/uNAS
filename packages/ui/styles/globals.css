@@ -2,4 +2,5 @@
 @import './app-window.css';
 @import './shell.css';
 @import './business-app.css';
+@import '../../../system/logs/logs.css';
 @import './accessibility.css';

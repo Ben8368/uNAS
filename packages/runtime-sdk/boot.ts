@@ -102,6 +102,7 @@ export async function assertCoreReady(core?: unknown) {
   return (pinned = await call('system.core', core));
 }
 export const invokeCore = (core: unknown, request: unknown) => call('system.wasm', core, request);
+export const writeDiagnostic = (entry: unknown) => call('diagnostics.write', entry);
 export const listActiveDownloads = () => call('downloads.list');
 export const startBrowserDownload = (url: string) => call('downloads.start', url);
 export const cancelBrowserDownload = (id: number) => call('downloads.cancel', id);

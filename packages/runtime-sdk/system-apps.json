@@ -1,4 +1,5 @@
 {
   "center": "app-center",
-  "settings": "system-settings"
+  "settings": "system-settings",
+  "logs": "system-logs"
 }
