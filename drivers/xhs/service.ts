@@ -2,6 +2,7 @@ import { browserTabs, executeTopFrame } from '@kernel/browser';
 import { loadedTab, SiteAdapterError, waitFor, type ImageFile } from '@webos/driver-sdk/page';
 import { type Cover, type SearchSelectors as Settings, type SearchAdapter } from '@webos/driver-sdk/contracts';
 import { origin } from './validate';
+import { requireCurrentSearchDriver, resolveSearchDriver } from './distribution';
 import { readSearch } from './xhs';
 import { imageUrl, matchNotes, noteId, parseSearchResponse, searchEndpoint, type SearchItem } from './response';
 
@@ -27,8 +28,11 @@ function matchesSearch(raw: string, addresses: string[]) {
 
 export async function findCovers(place: string, settings: Settings, signal: AbortSignal, adapter: SearchAdapter) {
   signal.throwIfAborted();
-  const card = settings.card === selectors.card ? adapter.card : settings.card;
-  const cover = settings.cover === selectors.cover ? adapter.cover : settings.cover;
+  const current = await resolveSearchDriver();
+  signal.throwIfAborted();
+  await requireCurrentSearchDriver(current);
+  const card = settings.card === selectors.card ? current.card : settings.card;
+  const cover = settings.cover === selectors.cover ? current.cover : settings.cover;
   const addresses = searchAddresses(place);
   const { openSearchPage, readSearchResponse } = await import('@webos/runtime-sdk/boot');
   const { id } = await openSearchPage(addresses[0], searchEndpoint, addresses);

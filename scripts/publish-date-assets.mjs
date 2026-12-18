@@ -47,14 +47,14 @@ if (action === 'baseline') {
       writeFileSync('baseline.pat', pat);
     }
   }
-} else if (action === 'upload') {
+} else if (action === 'verify' || action === 'upload') {
   const release = JSON.parse(execFileSync('gh', ['api', `repos/${repository}/releases/tags/${tag}`]));
   const pending = [];
   for (const path of args) {
     const name = basename(path);
     const bytes = readFileSync(path);
     const existing = release.assets.find(asset => asset.name === name);
-    if (existing) {
+    if (existing || action === 'verify') {
       if (!readVerified(release, name).equals(bytes)) {
         throw new Error(`${tag}/${name} 已发布且字节不同，请保留原资产并检查构建输入。`);
       }

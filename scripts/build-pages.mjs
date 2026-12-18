@@ -138,7 +138,7 @@ export async function buildPages({ output, releases, read, config, catalog, driv
   const channel = currentSystem ? await asset(currentSystem, 'channel.json') : files.get(releasePath('os-stable', 'channel.json'));
   if (!channel) throw new Error('缺少 WebOS 稳定通道。');
   const system = checkChannel(channel, channel, systemKey);
-  if (!(new RegExp(`^${version}$`)).test(system.version) || system.kernelApi !== 1 || system.issued > Date.now()
+  if (!(new RegExp(`^${version}$`)).test(system.version) || ![1, 2].includes(system.kernelApi) || system.issued > Date.now()
     || system.releaseTag !== currentSystem?.tag_name) throw new Error('稳定通道版本或发布坐标无效。');
   const patName = `WebOS-v${system.version}.pat`;
   const systemAlias = 'os-v' + system.version;

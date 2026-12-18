@@ -72,7 +72,7 @@ const systemRelease = dates.find(item => item.assets.some(asset => asset.name ==
 const systemKey = readAppPublicKey('SYSTEM_PUBLIC_KEY_B64', process.env.SYSTEM_PUBLIC_KEY_B64);
 const channel = downloadReleaseAsset(distributionRepository, systemRelease.tag_name, 'channel.json');
 const system = checkChannel(channel, channel, systemKey);
-if (!version.test(system.version) || system.kernelApi !== 1 || system.issued > Date.now()) throw new Error('系统通道版本或签发时间无效。');
+if (!version.test(system.version) || ![1, 2].includes(system.kernelApi) || system.issued > Date.now()) throw new Error('系统通道版本或签发时间无效。');
 const systemDate = dateTag.test(systemRelease.tag_name) ? systemRelease.tag_name : undefined;
 if (system.releaseTag !== systemDate) throw new Error(`${systemRelease.tag_name} 的系统通道来源不一致。`);
 const patName = `WebOS-v${system.version}.pat`;

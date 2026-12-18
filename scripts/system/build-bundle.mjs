@@ -41,8 +41,8 @@ export async function buildBundle(kind, key, previous, output, destination, issu
     const baseline = JSON.parse(Buffer.from(JSON.parse(previous).body, 'base64'));
     const sequence = baseline.sequence + 1;
     if (!Number.isSafeInteger(sequence)) throw new Error('系统通道序号已耗尽。');
-    const { pat, channel } = signSystem(await compileSystem(), key, {
-      version, issued, sequence, releaseTag: env.RELEASE_TAG,
+    const { pat, channel } = signSystem(await compileSystem({ driverKey: env.CORE_DRIVER_PUBLIC_KEY_B64 }), key, {
+      version, issued, sequence, releaseTag: env.RELEASE_TAG, kernelApi: 2,
       revoked: [...new Set([...baseline.revoked, ...JSON.parse(env.SYSTEM_REVOKED_SHA256 || '[]')])],
     });
     checkChannel(previous, channel, active);
@@ -58,6 +58,9 @@ export async function buildBundle(kind, key, previous, output, destination, issu
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const kind = process.argv[2];
   const prefix = { app: 'CORE_APP', driver: 'CORE_DRIVER', system: 'SYSTEM' }[kind];
+  if (kind === 'system' && !process.env.CORE_DRIVER_PUBLIC_KEY_B64) {
+    throw new Error('正式 WebOS 构建需要 CORE_DRIVER_PUBLIC_KEY_B64。');
+  }
   const key = createPrivateKey(Buffer.from(process.env[prefix + '_SIGNING_PRIVATE_KEY_B64'], 'base64'));
   assertReleasePublicKey(createPublicKey(key), prefix + '_PUBLIC_KEY_B64');
   await buildBundle(kind, key, await readFile('baseline.json'), 'dist/staging', 'dist/bundle',

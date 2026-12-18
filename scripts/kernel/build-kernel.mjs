@@ -72,7 +72,8 @@ if (isRelease) {
       && process.env.KERNEL_RELEASE_PATH
       && (scheduled || process.env.GITHUB_REF === 'refs/tags/' + releaseTag)) {
     const record = JSON.parse(await readFile(process.env.KERNEL_RELEASE_PATH, 'utf8'));
-    if (record.tag_name === releaseTag && record.target_commitish === process.env.GITHUB_SHA) release = record;
+    const source = scheduled ? process.env.KERNEL_RELEASE_SOURCE_SHA : record.target_commitish;
+    if (record.tag_name === releaseTag && source === process.env.GITHUB_SHA) release = record;
   }
   const releasedAt = Date.parse(release?.published_at);
   if (

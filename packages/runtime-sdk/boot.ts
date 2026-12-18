@@ -90,6 +90,13 @@ export const browserTabs = {
   get: (id: number) => call('tabs.get', id),
 };
 export const localStorageArea = { get: (key: string) => call('legacy.get', key) };
+export const driverDistribution = {
+  catalog: (): Promise<string> => call('drivers.catalog'),
+  asset: (tag: string, date?: string): Promise<string> =>
+    date === undefined ? call('drivers.asset', tag) : call('drivers.asset', tag, date),
+  readFence: () => call('drivers.fence.get'),
+  saveFence: (fence: unknown): Promise<void> => call('drivers.fence.save', fence),
+};
 let pinned: unknown;
 export async function assertCoreReady(core?: unknown) {
   return (pinned = await call('system.core', core));

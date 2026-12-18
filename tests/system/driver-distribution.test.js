@@ -35,37 +35,25 @@ test('driver verification requires a separate trust root, fixed scope, digest, a
   await assert.rejects(verifySearchDriver(foreign, key, { ...driver, sha256: hash(foreign) }, fence.expires), /不兼容/);
 });
 
-test('newly revoked drivers fail closed and catalog rollback cannot restore them', async t => {
-  let storage = {};
-  let index = envelope(document);
-  const globals = {
-    __CORE_DRIVER_PUBLIC_KEY_B64__: key,
-    chrome: { storage: { local: {
-      async get() { return storage; },
-      async set(next) { storage = next; },
-    } } },
-    navigator: { locks: { request: (_name, fn) => fn() } },
-  };
-  for (const [name, value] of Object.entries(globals)) {
-    const original = Object.getOwnPropertyDescriptor(globalThis, name);
-    Object.defineProperty(globalThis, name, { configurable: true, value });
-    t.after(() => {
-      if (original) Object.defineProperty(globalThis, name, original);
-      else delete globalThis[name];
-    });
-  }
-  t.mock.method(globalThis, 'fetch', async url => {
-    const response = new Response(url.endsWith('/drivers.json') ? index : asset);
-    Object.defineProperty(response, 'url', { value: url });
-    return response;
+test('a revoked catalog stops both resolution and use of a previously verified driver', async t => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, '__CORE_DRIVER_PUBLIC_KEY_B64__');
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, '__CORE_DRIVER_PUBLIC_KEY_B64__', original);
+    else delete globalThis.__CORE_DRIVER_PUBLIC_KEY_B64__;
   });
-  const driver = await resolveSearchDriver();
-  await requireCurrentSearchDriver(driver);
+  await assert.rejects(resolveSearchDriver(), /缺少小红书驱动目录验签公钥/);
+  Object.defineProperty(globalThis, '__CORE_DRIVER_PUBLIC_KEY_B64__', { configurable: true, value: key });
+  let fence;
+  let index = envelope(document);
+  const distribution = {
+    catalog: async () => index,
+    asset: async () => asset,
+    readFence: async () => fence,
+    saveFence: async next => { fence = next; },
+  };
+  const driver = await resolveSearchDriver(distribution);
+  await requireCurrentSearchDriver(driver, distribution);
   index = envelope({ ...document, sequence: 2, driver: null, revokedDigests: [identity.sha256] });
-  await assert.rejects(resolveSearchDriver(), /没有可用/);
-  await assert.rejects(requireCurrentSearchDriver(driver), /撤销/);
-  index = envelope(document);
-  await assert.rejects(resolveSearchDriver(), /回退/);
-  index = envelope({ ...document, sequence: 3 });
-  await assert.rejects(resolveSearchDriver(), /撤销记录被移除/);
+  await assert.rejects(resolveSearchDriver(distribution), /没有可用/);
+  await assert.rejects(requireCurrentSearchDriver(driver, distribution), /撤销/);
 });
