@@ -14,6 +14,10 @@ const builtins: App[] = [
     id: systemApps.center, title: '应用中心', icon: '/static/app/icons/default/store.png', window: { width: 1100, height: 640 },
     component: lazy(() => import('@os/system/app-center/AppCenter')),
   },
+  {
+    id: systemApps.logs, title: '日志', icon: '/static/dock/system-logs.svg', window: { width: 936, height: 545 },
+    component: lazy(() => import('@os/system/logs/LogsApp')),
+  },
 ]
 const applications: App[] = desktop.map(({ load, ...app }) => ({ ...app, component: lazy(load) }))
 export const appRegistry = [...builtins, ...applications]

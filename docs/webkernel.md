@@ -56,3 +56,19 @@ npm run build:kernel
 - `kernel/hal/matrix.ts` 提供浏览器能力诊断，分别报告宿主版本、接口、权限声明和当前授权。站点访问需再核验来源。版本对照以实际调用的方法或字段为准，见 [Chrome 扩展 API 参考](https://developer.chrome.com/docs/extensions/reference/api)。
 
 组件修改约定见 [根目录的 WebKernel 开发约定](../AGENTS.md#webkernel)。系统镜像、沙箱与应用接口见[系统架构](architecture.md)。
+
+## 桌面诊断日志
+
+从 WebOS 桌面打开「日志」。可以按等级和模块筛选，从「更多」导出当前筛选结果。日志跟随 WebOS 内置应用发布，数据保存在当前浏览器配置中，最近保留 300 条。小红书采集记录搜索开始、响应状态、封面匹配和失败类别，AutoOAI 记录任务失败。记录不含搜索词、图片、响应正文、链接、Cookie 或令牌。
+
+通过「更多 → 扩展连接」，填写获准读取日志的 Chrome 扩展 ID。授权保存在当前配置中，每次读取都会重新检查。调用方从自己的扩展页面或后台服务发送只读消息，撤销授权后调用会被拒绝。
+
+```js
+const result = await chrome.runtime.sendMessage(webKernelExtensionId, {
+  type: 'unas.logs.read.v1',
+  after: 0,
+  limit: 100,
+});
+```
+
+成功时返回 `{ ok: true, entries }`。记录按 `sequence` 升序排列，下一次读取时把最后一条的 `sequence` 作为 `after`。`limit` 为 1 至 300，默认 100。清空保留序号递增。调用方可以保存返回值用于本地调试。

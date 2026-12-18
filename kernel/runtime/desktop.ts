@@ -42,6 +42,11 @@ export function desktop(image: Image) {
         }
         case 'system.core':
           return assertCoreReady();
+        case 'system.diagnostics.read':
+        case 'system.diagnostics.clear':
+        case 'system.diagnostics.connection':
+        case 'system.diagnostics.authorize':
+          return invoke(method.slice(7), { value: a });
         case 'system.cpu':
           return browserSystem.readCpu();
         case 'system.memory':

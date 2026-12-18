@@ -20,7 +20,8 @@ test('按响应顺序核对笔记，保留页面链接，过滤视频、广告�
   assert.deepEqual(items.map(i => i.title), notes.map(i => i.note_card.display_title));
   const records = [...links].reverse();
   assert.equal(matchNotes(items, records)[0].noteUrl, links[0][0].url);
-  assert.equal(matchNotes(items, links.slice(1)).length, 0);
+  assert.deepEqual(matchNotes(items, links.slice(1)).map(i => i.title), ['封面1', '封面2', '封面3', '封面4', '封面5']);
+  assert.equal(matchNotes(items, links.slice(2)).length, 4);
   records[4] = [links[1][0], { text: '广告' }, null, {}];
   assert.deepEqual(matchNotes(items, records).map(i => i.title), ['封面0', '封面2', '封面3', '封面4', '封面5']);
 });

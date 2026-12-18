@@ -5,7 +5,7 @@ import { useWindowStore } from '@os/system/shell/windows/windowStore'
 export function DesktopIcons() {
   const openWindow = useWindowStore(state => state.openWindow)
   const { snapshot } = useInstalledApps()
-  const available = appRegistry.filter(app => app.id === systemApps.center || !isBuiltin(app.id) && snapshot?.apps.some(item =>
+  const available = appRegistry.filter(app => [systemApps.center, systemApps.logs].includes(app.id) || !isBuiltin(app.id) && snapshot?.apps.some(item =>
     item.entry.id === app.id && item.enabled && !snapshot.revoked.includes(item.entry.manifestSha256)))
   return (
     <nav className="icon-grid" aria-label="桌面应用">

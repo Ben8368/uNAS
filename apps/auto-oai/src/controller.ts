@@ -9,6 +9,7 @@ import { generationDriver, originalFilter, resolveSelection } from './drivers';
 import { validateGenerationSettings } from '@webos/driver-sdk/creative-image';
 import { recoverGenerations } from './generation';
 import { SiteAdapterError } from '@webos/driver-sdk/page';
+import { recordDiagnostic } from '@webos/runtime-sdk/diagnostic-writer';
 
 const paused = () => new PlatformError('TASK_PAUSED', '用户已暂停核验。');
 const interruptedTask = () => new PlatformError('TASK_INTERRUPTED', '上次任务中断，请核对后继续。');
@@ -214,6 +215,8 @@ export function createLocationController(store: QueueStore, schedule: (active: b
       queue.active = null;
       queue.nextAt = 0;
       await saveQueue(queue);
+      if (appId && item)
+        await recordDiagnostic({ module: appId, event: 'task-failed', level: 'error' });
     });
   }
 

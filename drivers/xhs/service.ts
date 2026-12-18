@@ -5,6 +5,7 @@ import { origin } from './validate';
 import { requireCurrentSearchDriver, resolveSearchDriver } from './distribution';
 import { readSearch } from './xhs';
 import { imageUrl, matchNotes, noteId, parseSearchResponse, searchEndpoint, type SearchItem } from './response';
+import { recordDiagnostic } from '@webos/runtime-sdk/diagnostic-writer';
 
 export const selectors = {
   card: 'section.note-item, div.note-item',
@@ -28,37 +29,55 @@ function matchesSearch(raw: string, addresses: string[]) {
 
 export async function findCovers(place: string, settings: Settings, signal: AbortSignal, adapter: SearchAdapter) {
   signal.throwIfAborted();
-  const current = await resolveSearchDriver();
-  signal.throwIfAborted();
-  await requireCurrentSearchDriver(current);
-  const card = settings.card === selectors.card ? current.card : settings.card;
-  const cover = settings.cover === selectors.cover ? current.cover : settings.cover;
+  const module = adapter.id;
+  const start = Date.now();
+  const duration = () => Math.min(600_000, Math.max(0, Date.now() - start));
   const addresses = searchAddresses(place);
-  const { openSearchPage, readSearchResponse } = await import('@webos/runtime-sdk/boot');
-  const { id } = await openSearchPage(addresses[0], searchEndpoint, addresses);
+  let id: number | undefined;
+  let code: Parameters<typeof recordDiagnostic>[0]['code'] = 'driver-check';
+  await recordDiagnostic({ module, event: 'search-started', level: 'normal' });
   try {
+    const current = await resolveSearchDriver();
+    signal.throwIfAborted();
+    await requireCurrentSearchDriver(current);
+    const card = settings.card === selectors.card ? current.card : settings.card;
+    const cover = settings.cover === selectors.cover ? current.cover : settings.cover;
+    const { openSearchPage, readSearchResponse } = await import('@webos/runtime-sdk/boot');
+    signal.throwIfAborted();
+    code = 'page-changed';
+    ({ id } = await openSearchPage(addresses[0], searchEndpoint, addresses));
     await loadedTab(id, origin, signal);
     const { documentId, result: href } = await executeTopFrame({ tabId: id }, 'ISOLATED', () => location.href, []);
     if (!documentId || !matchesSearch(href, addresses)) throw new Error('无法确认小红书搜索任务页面。');
     let items: SearchItem[];
-    return await waitFor<Cover[]>(async () => {
+    const covers = await waitFor<Cover[]>(async () => {
+      code = 'page-changed';
       const tab = await browserTabs.get(id);
       if (tab.active || tab.pinned || !matchesSearch(tab.url, addresses) || tab.pendingUrl && tab.pendingUrl !== tab.url)
         throw new Error('搜索任务页面已变化。');
       const { result } = await executeTopFrame({ tabId: id, documentIds: [documentId] }, 'ISOLATED', readSearch, [place, card, cover]);
       if (result.error) throw new Error(result.error);
       if (!items) {
+        code = 'response-timeout';
         const response = await readSearchResponse(id, documentId);
         if (!response) return { timeoutError: new SiteAdapterError('xhs-adapter', '未能获取当前关键词的搜索响应。') };
+        code = 'response-invalid';
+        await recordDiagnostic({ module, event: 'search-response', level: response.status === 200 ? 'normal' : 'warning', status: response.status });
         items = parseSearchResponse(response);
       }
+      code = 'cover-link-mismatch';
       const covers = matchNotes(items, result.records);
       if (covers.length !== 5) return { timeoutError: new SiteAdapterError('xhs-adapter', '无法将搜索结果与五条笔记链接对应。') };
       return { value: covers };
     }, Date.now() + 45_000, '小红书图片搜索', signal);
+    await recordDiagnostic({ module, event: 'search-completed', level: 'normal', durationMs: duration() });
+    return covers;
+  } catch (error) {
+    if (!signal.aborted) await recordDiagnostic({ module, event: 'search-failed', level: 'error', code, durationMs: duration() });
+    throw error;
   } finally {
     // 只关闭仍由任务持有的原搜索页。
-    try {
+    if (id !== undefined) try {
       const tab = await browserTabs.get(id);
       if (!tab.active && !tab.pinned && matchesSearch(tab.pendingUrl ?? tab.url, addresses)) await browserTabs.close(id);
     } catch { }
