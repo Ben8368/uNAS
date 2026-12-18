@@ -38,7 +38,8 @@ async function appFiles(release, entry, readAsset) {
 }
 
 export async function buildPages({ output, releases, read, config, catalog, drivers, appKeys, systemKey }) {
-  const available = releases.filter((release) => !release.draft);
+  const available = releases.filter((release) => !release.draft)
+    .sort((left, right) => Date.parse(left.published_at || 0) - Date.parse(right.published_at || 0));
   const files = new Map();
   const kernel = [];
 
@@ -59,6 +60,40 @@ export async function buildPages({ output, releases, read, config, catalog, driv
     const entry = appTag.exec(tag);
     const numbered = numberedTag.exec(tag);
     let names;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(tag)) {
+      if (release.assets.some(item => item.name === 'catalog.json')) catalog = await asset(release, 'catalog.json');
+      if (release.assets.some(item => item.name === 'drivers.json')) {
+        drivers = await asset(release, 'drivers.json');
+        try {
+          const envelope = JSON.parse(drivers.toString('utf8'));
+          const body = JSON.parse(Buffer.from(envelope.body, 'base64'));
+          if (body.releaseTag === tag && body.driver) {
+            await asset(release, body.driver.assetName || `driver-${body.driver.id}-v${body.driver.version}.json`);
+          }
+        } catch { /* 驱动目录签名将在客户端及发布检查中复核。 */ }
+      }
+      if (release.assets.some(item => item.name === 'channel.json')) {
+        const channel = await asset(release, 'channel.json');
+        files.set(releasePath('os-stable', 'channel.json'), channel);
+        const meta = checkChannel(channel, channel, systemKey);
+        const patName = `WebOS-v${meta.version}.pat`;
+        if (release.assets.some(item => item.name === patName)) {
+          files.set(releasePath(`os-v${meta.version}`, patName), await asset(release, patName));
+        }
+      }
+      if (release.assets.some(item => item.name === 'catalog.json')) {
+        const current = readAppCatalog(catalog, appKeys);
+        for (const entry of current.apps) {
+          const name = entry.assetName || `${entry.id}.wpk`;
+          await asset(release, name);
+        }
+      }
+      for (const candidate of release.assets.filter(item => /^WebKernel-v\d+\.\d+\.\d+\.zip(?:\.sig)?$/.test(item.name))) {
+        await asset(release, candidate.name);
+        if (candidate.name.endsWith('.zip')) kernel.push({ tag, zip: candidate.name });
+      }
+      continue;
+    }
     if (tag === 'os-stable') names = ['channel.json'];
     else if (tag === 'apps-stable') catalog = await asset(release, 'catalog.json');
     else if (tag === 'drivers-stable') drivers = await asset(release, 'drivers.json');
@@ -101,7 +136,15 @@ export async function buildPages({ output, releases, read, config, catalog, driv
   if (!catalog) throw new Error('缺少 uNAS 稳定应用目录。');
   const signedCatalog = readAppCatalog(catalog, appKeys);
   assertAppCatalogCurrent(signedCatalog);
-  assertAppReleaseAssets(signedCatalog, available, (tag) => files.get(releasePath(tag, 'app-manifest.json')));
+  assertAppReleaseAssets(signedCatalog, available, (tag, name) => {
+    const release = available.find(item => item.tag_name === tag);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(tag)) {
+      const assetName = name || signedCatalog.apps.find(entry => entry.releaseTag === tag)?.assetName || '';
+      const packed = files.get(releasePath(tag, assetName));
+      return packed;
+    }
+    return files.get(releasePath(tag, 'app-manifest.json'));
+  });
   files.delete(releasePath('apps-stable', 'catalog.json'));
   files.delete(releasePath('drivers-stable', 'drivers.json'));
 

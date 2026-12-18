@@ -13,6 +13,7 @@ export function checkChannel(previous, next, key) {
       item.schemaVersion !== 1 ||
       item.type !== 'system-image' ||
       !Number.isSafeInteger(item.sequence) ||
+      item.releaseTag !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(item.releaseTag) ||
       !Array.isArray(item.revoked)
     )
       throw new Error('稳定通道格式无效。');

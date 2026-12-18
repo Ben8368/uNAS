@@ -30,9 +30,10 @@ export function createReleaseSource(settings: Omit<typeof config, 'pagesBase'> &
       const base = assets?.href ?? `https://github.com/${repository}/releases/download/`;
       return base + `${segment(tag)}/${segment(name)}`;
     },
-    extensionReleasePage(version: string) {
-      if (pagesBase) return `${pagesBase}#kernel-v${segment(version)}`;
-      return `https://github.com/${extensionRepository}/releases/tag/v${segment(version)}`;
+    extensionReleasePage(version: string, tag?: string) {
+      const target = segment(tag || 'v' + version);
+      if (pagesBase && !tag) return `${pagesBase}#kernel-v${segment(version)}`;
+      return `https://github.com/${extensionRepository}/releases/tag/${target}`;
     },
     acceptsAsset(source: string) {
       try {

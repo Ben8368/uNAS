@@ -120,7 +120,7 @@ export async function compileSystem() {
 }
 
 // PAT 和稳定通道共用一份签名清单。通道无需加载整个镜像即可应用撤销。
-export function signSystem(system, key, { version, sequence, issued = Date.now(), revoked = [] }) {
+export function signSystem(system, key, { version, sequence, issued = Date.now(), revoked = [], releaseTag }) {
   const payload = JSON.stringify(system);
   const sha256 = digest(payload);
   if (
@@ -146,6 +146,7 @@ export function signSystem(system, key, { version, sequence, issued = Date.now()
     expires: issued + 180 * 86400000,
     sha256,
     revoked,
+    ...(releaseTag && { releaseTag }),
   });
   const signature = sign('RSA-SHA256', body, key);
   if (!verify('RSA-SHA256', body, createPublicKey(key), signature)) throw new Error('系统签名自检失败。');
@@ -195,10 +196,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       event.action !== 'published' ||
       item.draft !== false ||
       item.prerelease !== false ||
-      item.tag_name !== 'os-v' + version ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(item.tag_name) ||
       !(issued <= Date.now())
     )
-      throw new Error('需要稳定版系统发布事件。');
+      throw new Error('需要公开日期 Release 事件。');
     key = createPrivateKey(Buffer.from(process.env.SYSTEM_SIGNING_PRIVATE_KEY_B64, 'base64'));
     if (spki(key) !== process.env.SYSTEM_PUBLIC_KEY_B64) throw new Error('签名密钥与系统公钥不匹配。');
   } else {
@@ -209,6 +210,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     version,
     sequence: issued,
     issued,
+    releaseTag: release ? JSON.parse(await readFile(process.env.GITHUB_EVENT_PATH, 'utf8')).release.tag_name : undefined,
     revoked: JSON.parse(process.env.SYSTEM_REVOKED_SHA256 || '[]'),
   });
   await writeFile(join(output, 'WebOS-v' + version + '.pat'), pat);

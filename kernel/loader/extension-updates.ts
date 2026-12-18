@@ -8,11 +8,12 @@ interface UpdateConfig {
   minimumExtensionVersion: string;
   releaseWindows: Record<string, unknown>;
   releaseBuildIds?: Record<string, unknown>;
+  releaseTags?: Record<string, unknown>;
   revokedBuildIds: string[];
 }
 
 export function findRegisteredUpdate(currentVersion: string, config: UpdateConfig, now = Date.now()) {
-  const { minimumExtensionVersion, releaseWindows, releaseBuildIds, revokedBuildIds } = config;
+  const { minimumExtensionVersion, releaseWindows, releaseBuildIds, releaseTags, revokedBuildIds } = config;
   // 旧配置不含版本与构建的对应关系，无法确认撤销状态时不提示更新。
   if (!releaseBuildIds || typeof releaseBuildIds !== 'object' || Array.isArray(releaseBuildIds)) return;
   const revoked = new Set(revokedBuildIds);
@@ -28,7 +29,10 @@ export function findRegisteredUpdate(currentVersion: string, config: UpdateConfi
       || published > now || published + publishedLeaseMs <= now) continue;
     newest = version;
   }
-  if (newest !== currentVersion) return { version: newest, releasePage: extensionReleasePage(newest) };
+  if (newest !== currentVersion) {
+    const tag = typeof releaseTags?.[newest] === 'string' ? String(releaseTags[newest]) : undefined;
+    return { version: newest, releasePage: extensionReleasePage(newest, tag) };
+  }
 }
 
 export async function checkExtensionUpdate() {

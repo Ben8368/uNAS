@@ -21,11 +21,16 @@ export async function readCoreConfig(): Promise<any> {
   if (response.status === 404) throw new Error('uNAS 运行配置不可访问，核验任务已停用。');
   if (!response.ok) throw new Error(`WebOS 运行配置读取失败 (HTTP ${response.status})。`);
   const config = await response.json().catch(() => null);
+  const releaseTagsValid = config?.releaseTags === undefined ||
+    typeof config.releaseTags === 'object' && !Array.isArray(config.releaseTags) &&
+    Object.values(config.releaseTags).every(tag => typeof tag === 'string' && /^(?:v\d+\.\d+\.\d+|\d{4}-\d{2}-\d{2})$/.test(tag));
   if (config?.schemaVersion !== 2 || typeof config.enabled !== 'boolean'
     || !/^\d+\.\d+\.\d+$/.test(config.minimumExtensionVersion || '')
     || !/^\d+\.\d+\.\d+$/.test(config.minimumCoreVersion || '')
     || !/^\d+\.\d+\.\d+$/.test(config.latestCoreVersion || '') || !config.releaseWindows
-    || typeof config.releaseWindows !== 'object' || !Array.isArray(config.revokedBuildIds)) {
+    || typeof config.releaseWindows !== 'object'
+    || !releaseTagsValid
+    || !Array.isArray(config.revokedBuildIds)) {
     throw new Error('WebOS 运行配置格式无效，或需要更新扩展。');
   }
   return config;

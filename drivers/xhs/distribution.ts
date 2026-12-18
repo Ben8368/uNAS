@@ -13,7 +13,7 @@ const maxLifetime = 30 * 24 * 60 * 60 * 1000;
 
 export type DriverIdentity = { id: 'xhs-search'; version: string; sha256: string };
 export type SearchDriver = { identity: DriverIdentity; expires: number; card: string; cover: string };
-type Fence = { sequence: number; digest: string; expires: number; enabled: boolean; revokedDigests: string[] };
+type Fence = { sequence: number; digest: string; expires: number; enabled: boolean; revokedDigests: string[]; releaseTag?: string };
 
 function timestamp(value: unknown) {
   const date = typeof value === 'string' ? Date.parse(value) : NaN;
@@ -22,10 +22,11 @@ function timestamp(value: unknown) {
 
 export async function verifyDriverCatalog(text: string, key: string, now = Date.now()) {
   const { document, digest } = await verifySignedDocument(text, key, keyId, 'driver-catalog', '驱动');
-  const { sequence, issuedAt, expiresAt, driver, revokedDigests } = document;
+  const { sequence, issuedAt, expiresAt, releaseTag, driver, revokedDigests } = document;
   const issued = timestamp(issuedAt);
   const expires = timestamp(expiresAt);
   if (!Number.isSafeInteger(sequence) || sequence < 1 || !(issued <= now && expires > now && expires - issued <= maxLifetime)
+    || releaseTag !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(releaseTag)
     || !Array.isArray(revokedDigests) || revokedDigests.length > 256
     || new Set(revokedDigests).size !== revokedDigests.length || !revokedDigests.every(value => typeof value === 'string' && digestPattern.test(value))
     || driver !== null && (driver?.id !== id || typeof driver.version !== 'string' || !versionPattern.test(driver.version)
@@ -34,7 +35,7 @@ export async function verifyDriverCatalog(text: string, key: string, now = Date.
   }
   return {
     driver: driver as DriverIdentity | null,
-    fence: { sequence, digest, expires, enabled: driver !== null && !revokedDigests.includes(driver.sha256), revokedDigests } as Fence,
+    fence: { sequence, digest, expires, enabled: driver !== null && !revokedDigests.includes(driver.sha256), revokedDigests, releaseTag } as Fence,
   };
 }
 
@@ -65,7 +66,7 @@ export async function resolveSearchDriver(): Promise<SearchDriver | undefined> {
     if (previous?.sequence !== fence.sequence) await localStorageArea.set({ [storageKey]: fence });
   });
   if (!driver || !fence.enabled) throw new Error('没有可用的签名小红书驱动。');
-  const text = await downloadSignedFile(releaseSource.asset(`driver-${id}-v${driver.version}`, 'driver.json'), 8192, false,
+  const text = await downloadSignedFile(releaseSource.asset(fence.releaseTag || `driver-${id}-v${driver.version}`, fence.releaseTag ? `driver-${id}-v${driver.version}.json` : 'driver.json'), 8192, false,
     '签名驱动下载失败或来源无效。');
   return verifySearchDriver(text, key, driver, fence.expires);
 }

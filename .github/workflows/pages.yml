@@ -10,7 +10,7 @@ on:
       - 'scripts/system/*release*.mjs'
       - 'scripts/build-pages.mjs'
   workflow_run:
-    workflows: [Publish WebKernel, Publish Core Wasm, 发布签名系统镜像, Sign app distribution, Sign driver distribution]
+    workflows: [uNAS 定期发布, Publish Core Wasm]
     types: [completed]
     # zizmor: ignore[dangerous-triggers] -- This deploy only builds from main, requires a successful run from this repository, and checks out main with read-only contents permissions before granting Pages permissions to the deploy job.
 
@@ -23,11 +23,10 @@ concurrency:
 
 jobs:
   build:
-    # 定期发布会在登记内核之后显式触发部署。
+    # 日期 Release 完成后重新组装公开下载目录。
     if: >-
       github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository &&
-      !(github.event.workflow_run.name == 'Publish WebKernel' && github.event.workflow_run.event == 'workflow_dispatch')))
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

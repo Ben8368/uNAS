@@ -11,5 +11,8 @@
   "releaseBuildIds": {
     "0.0.1": "github-release-484218921"
   },
+  "releaseTags": {
+    "0.0.1": "v0.0.1"
+  },
   "revokedBuildIds": []
 }

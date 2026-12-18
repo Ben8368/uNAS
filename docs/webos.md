@@ -53,7 +53,7 @@ openssl base64 -A -in core-runtime-public.der | gh variable set CORE_RUNTIME_PUB
 
 已有密钥时按下节轮换。配置完成后，安全备份本地私钥 PEM，并从普通工作目录中删除。
 
-在 GitHub 仓库设置中，将 `core-release` Environment 限制为 Core 发布 tag，并配置审批人。发布工作流检查稳定版 Core 标签指向的提交属于 `main`。
+在 GitHub 仓库设置中，将 `core-release` Environment 限制为 Core 发布 tag，并配置审批人。发布工作流检查 Core 标签指向的提交属于 `main`。
 
 ### 计划轮换 Core 签名密钥
 
@@ -64,7 +64,7 @@ openssl base64 -A -in core-runtime-public.der | gh variable set CORE_RUNTIME_PUB
 ## 维护运行配置
 
 - Core 发布工作流成功后，将 `runtime-config.json.latestCoreVersion` 更新为已校验的版本。
-- WebKernel 每次发布内核稳定版后，将发布工作流复核后的首次 `releasedAt` 和 `buildId` 分别登记到 `registry/runtime-config.json` 的 `releaseWindows[版本号]` 和 `releaseBuildIds[版本号]`，提交到 `main`。保留既有登记。每次调用 Core 都会将这两项与扩展签名凭证核对，缺少登记或不一致时暂停核验。
+- WebKernel 每 28 天发布到日期 Release 后，定时工作流会将复核后的首次 `releasedAt`、`buildId` 和日期标签分别登记到 `registry/runtime-config.json` 的 `releaseWindows[版本号]`、`releaseBuildIds[版本号]` 和 `releaseTags[版本号]`，提交到 `main`。保留既有登记。每次调用 Core 都会将这些字段与扩展签名凭证核对，缺少登记或不一致时暂停核验。
 - 撤销扩展构建时，把该版本的 `github-release-<id>` 加入 `revokedBuildIds`。更新提示会跳过已撤销或无法确认构建 ID 的版本。
 - 全局停用：把 `enabled` 设为 `false`，可在 `maintenanceMessage` 中填写提示语。
 

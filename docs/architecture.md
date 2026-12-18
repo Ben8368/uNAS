@@ -24,9 +24,9 @@ PAT 是最多 16 MiB 的 UTF-8 JSON，只有 `channel` 和 `payload` 两个字�
 ## 发布步骤
 
 1. uNAS 设置 `SYSTEM_PUBLIC_KEY_B64`，格式为 RSA SPKI DER Base64，至少 2048 位。`system-release` 环境单独保管 `SYSTEM_SIGNING_PRIVATE_KEY_B64`，格式为 PEM Base64。与 Core、应用、驱动、扩展身份和 ZIP 签名密钥分离。预览私钥仅存在于构建进程内。
-2. 在 `system/package.json` 设置 WebOS 版本。基于 `main` 上的提交发布稳定版 `os-v<版本>`，例如 `os-v0.0.1`。首次发布时间的 Unix 毫秒值作为序号，镜像有效期 180 天。到期前需发布新镜像。Core 租期和应用目录过期时间独立。
-3. `system-release.yml` 验证、打包、签名并上传 PAT，上一稳定版可用且补丁更小时同时发布补丁。回读逐字节比对后更新 `os-stable` 的 `channel.json`。需要撤销时将旧载荷摘要加入 `SYSTEM_REVOKED_SHA256` 的 JSON 数组，保留已登记的撤销摘要并发布修复版本。
-4. 参照 [uNAS 发行说明](../README.md#发行)完成首次上线和 Core 授权登记。Pages 工作流从固定标签和资产名组装下载目录，内核构建不组装系统镜像。
+2. 在 `system/package.json` 设置 WebOS 版本。每 7 天的日期 Release 从 `main` 上的提交构建签名 PAT 和通道。Core 租期和应用目录过期时间独立。
+3. `uNAS 定期发布` 验证、打包并上传 PAT、补丁和 `channel.json` 到同一个日期 Release。Pages 将最近的通道映射到兼容路径 `os-stable/channel.json`，客户端再按通道中的日期标签下载 PAT。需要撤销时将旧载荷摘要加入 `SYSTEM_REVOKED_SHA256` 的 JSON 数组，保留已登记的撤销摘要并发布修复版本。
+4. 参照 [uNAS 发行说明](../README.md#发行)完成首次上线和 Core 授权登记。Pages 工作流从日期标签和白名单资产组装下载目录，内核构建不组装系统镜像。
 
 ## 隔离与接口
 

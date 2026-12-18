@@ -33,7 +33,7 @@ export function signAppDocument(document, key) {
   })}\n`);
 }
 
-async function buildPackage(meta, key, publishedApps, revokedManifestDigests) {
+async function buildPackage(meta, key, publishedApps, revokedManifestDigests, releaseTag) {
   const { id, runtime, capabilities, dependencies: appDependencies, hostApiVersion, entry: file } = meta;
   const entryBytes = await readFile(join(meta.folder, file));
   const sdk = meta.sdk === 3 ? 'syscall.js' : meta.sdk === 2 ? 'app.js' : 'sandbox.js';
@@ -73,17 +73,18 @@ async function buildPackage(meta, key, publishedApps, revokedManifestDigests) {
     hosts: supportedHosts(runtime, capabilities),
   };
   const entry = { id, version: meta.version, title: meta.title, description: meta.description, manifestSha256, requirements,
+    ...(releaseTag && { releaseTag, assetName: `${id}.wpk` }),
     ...(meta.view && { view: meta.view }), ...(meta.controls && { controls: meta.controls }) };
   return { tag, entry, file, source, manifest };
 }
 
 async function buildDistribution({
-  key, sequence, now = Date.now(), revokedManifestDigests = [], previousCatalogSha256 = null, output,
+  key, sequence, now = Date.now(), revokedManifestDigests = [], previousCatalogSha256 = null, output, releaseTag,
 }, selected, publishedApps = [], includeWorkspace = false) {
   if (!Number.isSafeInteger(sequence) || sequence < 1) throw new Error('A positive catalog sequence is required.');
   if (!validRevocations(revokedManifestDigests)) throw new Error('Invalid revoked manifest digests.');
   if (previousCatalogSha256 !== null && !isDigest(previousCatalogSha256)) throw new Error('Invalid previous app catalog digest.');
-  const packages = await Promise.all(selected.map(pkg => buildPackage(pkg, key, publishedApps, revokedManifestDigests)));
+  const packages = await Promise.all(selected.map(pkg => buildPackage(pkg, key, publishedApps, revokedManifestDigests, releaseTag)));
   const bundles = await Promise.all(packages.map(async ({ tag, entry, file, source, manifest }) => {
     const assets = join(output, tag);
     const wpk = Buffer.from(JSON.stringify({ schemaVersion:1, manifestText:manifest.toString('utf8'), source:source.toString('utf8') }));
@@ -157,6 +158,10 @@ export function assertAppCatalogUpdate(previous, next, activeKey, previousKey) {
   if (candidate.apps.some(app => !isDigest(app?.manifestSha256) || app.wpkSha256 !== undefined && !isDigest(app.wpkSha256) || candidate.revokedManifestDigests.includes(app.manifestSha256))) {
     throw new Error('The new app catalog contains an invalid or revoked manifest.');
   }
+  if (candidate.apps.some(app => app.releaseTag !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(app.releaseTag)
+    || app.assetName !== undefined && app.assetName !== `${app.id}.wpk`)) {
+    throw new Error('The new app catalog contains an invalid release coordinate.');
+  }
   const { workspace } = candidate;
   if (workspace !== undefined) {
     const validGroup = (list, types) => Array.isArray(list) && list.length <= candidate.apps.length
@@ -194,13 +199,19 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const encodedPrevious = process.env.CORE_APP_PREVIOUS_PUBLIC_KEY_B64;
   const previous = encodedPrevious ? readAppPublicKey('CORE_APP_PREVIOUS_PUBLIC_KEY_B64', encodedPrevious) : undefined;
   const baseline = process.env.PUBLISHED_APP_CATALOG;
-  const published = await readFile(baseline ?? new URL('../../registry/catalog.json', import.meta.url)).catch(error => {
-    if (baseline || error.code !== 'ENOENT') throw error;
+  let published;
+  if (baseline) {
+    const bytes = await readFile(baseline);
+    if (bytes.length) published = bytes;
+  }
+  if (!published) published = await readFile(new URL('../../registry/catalog.json', import.meta.url)).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
     return undefined;
   });
   const sequence = Number(process.env.APP_CATALOG_SEQUENCE);
   const bundles = await buildNextAppDistribution({
     key, sequence,
+    releaseTag: process.env.RELEASE_TAG,
     revokedManifestDigests: JSON.parse(process.env.APP_CATALOG_REVOKED_DIGESTS || '[]'), output: 'dist/apps',
   }, published, previous);
   await reportRelease({

@@ -12,23 +12,23 @@ import { signSystem } from '../scripts/system/build-system.mjs';
 import { checkChannel } from '../scripts/system/check-channel.mjs';
 import { sha256 } from '../scripts/system/release-audit.mjs';
 
-test('按北京时间选择唯一档次，月初覆盖周一，跨年和闰日正确', () => {
+test('按北京时间以发行锚点计算每日、每 7 天和每 28 天周期', () => {
   for (const [created, date, kind] of [
-    ['2026-12-15T19:17:00Z', '2026-12-16', 'daily'],
-    ['2026-12-20T19:17:00Z', '2026-12-21', 'weekly'],
-    ['2026-12-31T16:00:00Z', '2027-01-01', 'monthly'],
-    ['2027-01-31T19:17:00Z', '2027-02-01', 'monthly'],
+    ['2026-12-15T19:17:00Z', '2026-12-16', 'kernel'],
+    ['2026-12-22T19:17:00Z', '2026-12-23', 'system'],
+    ['2027-01-12T19:17:00Z', '2027-01-13', 'kernel'],
+    ['2027-01-13T19:17:00Z', '2027-01-14', 'daily'],
     ['2028-02-29T15:59:59Z', '2028-02-29', 'daily'],
   ]) {
     const plan = planRelease(created);
     assert.equal(plan.date, date);
-    assert.equal(plan.kind, kind);
-    assert.equal(plan.system, kind !== 'daily');
-    assert.equal(plan.monthly, kind === 'monthly');
+    assert.equal(plan.kernel, kind === 'kernel');
+    assert.equal(plan.system, kind === 'kernel' || kind === 'system');
+    assert.equal(plan.kernelCadence, kind === 'kernel');
   }
 });
 
-test('月版保留预先指定的版本，自动递增已登记版本，禁止覆盖首次记录', () => {
+test('内核版本保留预先指定的版本，自动递增已登记版本，禁止覆盖首次记录', () => {
   const config = { releaseWindows: {}, releaseBuildIds: {}, revokedBuildIds: [] };
   const release = { tag_name: 'v0.0.1', id: 42, draft: false, prerelease: false, published_at: '2027-01-01T00:00:00Z' };
   assert.equal(kernelVersion('0.0.1', config), '0.0.1');

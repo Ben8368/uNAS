@@ -42,10 +42,11 @@ export async function buildBundle(kind, key, previous, output, destination, issu
     const sequence = baseline.sequence + 1;
     if (!Number.isSafeInteger(sequence)) throw new Error('系统通道序号已耗尽。');
     const { pat, channel } = signSystem(await compileSystem(), key, {
-      version, issued, sequence, revoked: JSON.parse(env.SYSTEM_REVOKED_SHA256 || '[]'),
+      version, issued, sequence, revoked: JSON.parse(env.SYSTEM_REVOKED_SHA256 || '[]'), releaseTag: env.RELEASE_TAG,
     });
     checkChannel(previous, channel, active);
     await writeFile(join(destination, 'WebOS-v' + version + '.pat'), pat);
+    if (env.RELEASE_TAG) await writeFile(join(destination, 'channel.json'), channel);
   } else throw new Error('未知的合集组件。');
 }
 

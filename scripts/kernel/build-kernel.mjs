@@ -11,7 +11,7 @@ const sourceDir = resolve(projectRoot, 'kernel');
 const distDir = resolve(projectRoot, 'dist');
 const packageJson = JSON.parse(await readFile(resolve(projectRoot, 'kernel/package.json'), 'utf8'));
 const artifactName = packageJson.artifactName;
-const releaseTag = 'v' + packageJson.version;
+const releaseTag = process.env.RELEASE_TAG || 'v' + packageJson.version;
 const isRelease = process.argv.includes('--release');
 const releaseLengthMs = 30 * 24 * 60 * 60 * 1000;
 
@@ -63,21 +63,22 @@ const keys = {
 };
 if (isRelease) {
   const { GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, BUILD_SIGNING_PRIVATE_KEY_B64 } = process.env;
+  const scheduled = process.env.SCHEDULED_RELEASE === 'true' && /^\d{4}-\d{2}-\d{2}$/.test(releaseTag);
   let release;
   if (GITHUB_EVENT_NAME === 'release' && GITHUB_EVENT_PATH) {
     const event = JSON.parse(await readFile(GITHUB_EVENT_PATH, 'utf8'));
     if (event.action === 'published') release = event.release;
-  } else if (GITHUB_EVENT_NAME === 'workflow_dispatch' && process.env.GITHUB_REF === 'refs/tags/' + releaseTag
-      && process.env.KERNEL_RELEASE_PATH) {
+  } else if (GITHUB_EVENT_NAME === 'workflow_dispatch' && process.env.KERNEL_RELEASE_PATH
+      && (scheduled || process.env.GITHUB_REF === 'refs/tags/' + releaseTag)) {
     const record = JSON.parse(await readFile(process.env.KERNEL_RELEASE_PATH, 'utf8'));
-    if (record.target_commitish === process.env.GITHUB_SHA) release = record;
+    if (record.tag_name === releaseTag && record.target_commitish === process.env.GITHUB_SHA) release = record;
   }
-  const releasedAt = Date.parse(release?.published_at);
+  const releasedAt = Date.parse(release?.published_at ?? (scheduled ? release?.created_at : undefined));
   if (
-    release?.draft !== false ||
-    release.prerelease !== false ||
-    release.tag_name !== releaseTag ||
-    !Number.isSafeInteger(release.id) ||
+    (!scheduled && release?.draft !== false) ||
+    release?.prerelease !== false ||
+    release?.tag_name !== releaseTag ||
+    !Number.isSafeInteger(release?.id) ||
     release.id < 1 ||
     !Number.isFinite(releasedAt)
   ) {
@@ -92,6 +93,7 @@ if (isRelease) {
   meta.kernelSha = process.env.GITHUB_SHA;
   meta.releasedAt = new Date(releasedAt).toISOString();
   meta.expiresAt = new Date(expiresAt).toISOString();
+  meta.releaseTag = release.tag_name;
   const privateKey = createPrivateKey(Buffer.from(BUILD_SIGNING_PRIVATE_KEY_B64, 'base64'));
   if (privateKey.asymmetricKeyType !== 'rsa' || privateKey.asymmetricKeyDetails.modulusLength < 2048)
     throw new Error('发布签名密钥无效。');
