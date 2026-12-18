@@ -7,9 +7,9 @@
 - 应用和驱动每天从当天 `main` 构建并上传。
 - WebOS 在首次日期发布时构建，后续每 7 天构建一次，版本号来自 `system/package.json`。有合适的基线时同时发布增量补丁。
 - WebKernel 每 28 天构建一次。当前 `kernel/package.json` 版本已登记时，先递增补丁版本，在构建后将版本和发布登记写入同一个 `main` 提交。首次发布时间和构建 ID 保持原值。
-- 触发周期以 `scripts/release-plan.mjs` 的 `2026-12-16` 首次发行日期为锚点。周期日的所有产物进入同一个日期 Release。
+- 触发周期以 `scripts/release-plan.mjs` 的 `2026-12-18` 首次完整发行日期为锚点。WebKernel 每 28 天、WebOS 每 7 天发布，应用和驱动每天发布；周期日的所有产物进入同一个日期 Release。首个日期 Release 汇总 WebKernel、WebOS、应用和驱动。
 
-首次切换前，在 GitHub 的 `system-release` 和 `kernel-release` Environment 添加 `main` 分支部署规则，并保留现有签名密钥和审批策略。若分支规则限制向 `main` 写入，还需允许工作流提交内核版本和运行配置。
+GitHub 的 `system-release` 和 `kernel-release` Environment 均允许 `main` 分支部署，并保留对应的签名密钥和审批策略。若分支规则限制向 `main` 写入，还需允许工作流提交内核版本和运行配置。
 
 应用目录 `catalog.json`、驱动目录 `drivers.json` 每天放在当天 Release。首次从 `apps-stable` 和 `drivers-stable` 继承序号和撤销历史，后续沿已完成的日期 Release 推进。周期性资产上传并复核后，工作流发布 `release-ready.json`，Pages 据此选择可组装的日期 Release。
 
