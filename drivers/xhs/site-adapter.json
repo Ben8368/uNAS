@@ -3,6 +3,8 @@
   "site": "xhs",
   "origin": "https://www.xiaohongshu.com",
   "operations": {
-    "search": "https://so.xiaohongshu.com/api/sns/web/v2/search/notes"
+    "searchResponse": {
+      "endpoint": "https://so.xiaohongshu.com/api/sns/web/v2/search/notes"
+    }
   }
 }

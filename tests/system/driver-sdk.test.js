@@ -18,13 +18,13 @@ test('驱动按声明依赖和能力唯一解析，拒绝歧义、未实现或�
   assert.throws(() => driverFor('fetcher', 'images.search.v1'));
 });
 
-test('组装后的驱动只接受本站点的包、来源和选择器', async () => {
+test('组装后的驱动只接受本站点的包、来源和网络接口配置', async () => {
   assert.throws(() => driverFor('location-check', 'images.search.v1'));
   assert.throws(() => optionalDrivers('fetcher', 'images.search.v1'));
   assert.throws(() => selectedDriver('location-check', 'images.search.v1', 'doubao-adapter'));
   const search = selectedDriver('location-check', 'images.search.v1', 'xhs-adapter');
   const vision = selectedDriver('location-check', 'ai.vision.v1', 'doubao-adapter');
-  assert.equal(typeof vision.service.assertVisionReady, 'function');
+assert.equal(typeof vision.service.assertVisionReady, 'function');
   assert.throws(() => driverFor('fetcher', 'images.paste.v1'));
   for (const [driver, other, folder] of [[search, vision, 'xhs'], [vision, search, 'doubao']]) {
     const source = await readFile(new URL(`../../drivers/${folder}/site-adapter.json`, import.meta.url), 'utf8');

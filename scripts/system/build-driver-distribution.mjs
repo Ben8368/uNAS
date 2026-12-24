@@ -34,15 +34,15 @@ export async function buildDriverDistribution({
   }
   if (previousCatalogSha256 !== null && !isDigest(previousCatalogSha256)) throw new Error('Invalid previous driver catalog digest.');
   const definition = JSON.parse(await readFile(new URL('../../drivers/xhs/driver.json', import.meta.url), 'utf8'));
-  const { version, selectors } = definition;
-  const validSelector = value => typeof value === 'string' && value.length <= 500 && Boolean(value.trim());
+  const { version, endpoint } = definition;
   if (definition.type !== 'site-driver' || definition.schemaVersion !== 1 || definition.id !== id
     || typeof version !== 'string' || !versionPattern.test(version) || definition.origin !== 'https://www.xiaohongshu.com'
-    || definition.operation !== 'read-search-covers' || !validSelector(selectors?.card) || !validSelector(selectors?.cover)) {
+    || definition.operation !== 'read-search-response'
+    || endpoint !== 'https://so.xiaohongshu.com/api/sns/web/v2/search/notes') {
     throw new Error('Invalid read-only search driver.');
   }
   const asset = envelope({ type: 'site-driver', schemaVersion: 1, id, version,
-    origin: definition.origin, operation: definition.operation, selectors: { card: selectors.card, cover: selectors.cover } }, key);
+    origin: definition.origin, operation: definition.operation, endpoint }, key);
   const driver = { id, version, sha256: sha256(asset), ...(releaseTag && { releaseTag, assetName: `driver-${id}-v${version}.json` }) };
   const catalog = envelope({
     type: 'driver-catalog', schemaVersion: 1, sequence,

@@ -57,6 +57,7 @@ export function createLocationController(store: QueueStore, schedule: (active: b
     await services.requireSitePermissions(origins);
     const images = await services.getSiteAdapter(search);
     const chat = vision && await services.getSiteAdapter(vision);
+if (vision) vision.service.assertVisionReady();
     const output = generation && await services.getSiteAdapter(generation);
     return { workflow, images, chat, output };
   }

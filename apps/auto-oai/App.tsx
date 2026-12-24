@@ -4,11 +4,11 @@ import { sources, filters, generators, generationDriver, originalSource } from '
 import { locationHost } from './src/host'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { placeLines, precheckPlaces } from './src/workflow-data'
-import { canRecoverGeneration, type GenerationSelection, type Job, type Selection } from './src/state'
+import { canRecoverGeneration, type GenerationSelection, type Job, type Run, type Selection } from './src/state'
 
 const pages = [['物料准备', 'folder'], ['成品生产', 'package']] as const
 type LocationJob = Job
-export type LocationQueue = { jobs: LocationJob[]; active: unknown }
+export type LocationQueue = { jobs: LocationJob[]; active: Run | null }
 
 export type LocationHost = {
   read(): Promise<LocationQueue>
@@ -29,10 +29,12 @@ const statuses = {
   uncertain: '待恢复', historical: '历史记录', review: '待核对', 'generation-review': '生图待核对',
 }
 
+const generationStages = { planned: '待提交', uploading: '上传中', submitting: '提交待核对', waiting: '生成中', done: '完成' }
+
 function AdapterAlert({ job }: { job: LocationJob }) {
   if (!job.adapterIssue) return null
   const version = job.siteApplications?.find(app => app.id === job.adapterIssue)?.version
-  const site = [...sources, ...filters].find(driver => driver.id === job.adapterIssue)?.title ?? job.adapterIssue
+  const site = [...sources, ...filters, ...generators].find(driver => driver.id === job.adapterIssue)?.title ?? job.adapterIssue
   return <p role="alert">
     {job.error} 在应用中心检查{site}适配更新{version && `（任务使用 v${version}）`}。
   </p>
@@ -123,6 +125,8 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
   const target = filters.find(item => item.id === filter)
   const jobs = queue?.jobs ?? []
   const pending = jobs.filter(job => job.status === 'pending').length
+const productionJobs = jobs.filter(job => job.selection?.generation || job.generations?.length
+    || (job.status === 'pending' && queue?.active?.selection?.generation))
   const selection: Selection = { source, filter: filter || undefined, extra: extra.trim(), ...(generation && { generation }) }
   const models = generation ? generationDriver(generation.driver).service.models : []
   const model = models.find(item => item.id === generation?.settings.model)
@@ -247,7 +251,10 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
                     <LineIcon name="pause" />暂停</button>
                 : <button className="app-tool-button materials-start"
                     disabled={busy || !pending || !source || (!!filter || !!generation) && !consent || !!generation && !generation.settings.imagePrompt.trim()}
-                    onClick={() => void perform(() => host.start(selection, consent))}>
+onClick={() => void perform(async () => {
+                      await host.start(selection, consent)
+                      if (selection.generation) setPage('成品生产')
+                    })}>
                     <LineIcon name="play" />{generation ? '开始批量生产' : filter ? '开始核验' : '收集物料'}</button>}
               {jobs.some(job => job.status === 'failed') && <button className="app-tool-button" disabled={locked}
                 onClick={() => void perform(host.retry)}>重试失败任务</button>}
@@ -294,8 +301,7 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
                   {job.results.map(result => <p key={result.index}>
                     图片 {result.index} · {result.result} · {result.confidence} · {result.reason}
                   </p>)}
-                  {job.generations?.map(item => <div key={item.index}>图片 {item.index} 生图 · {
-                    ({ planned: '待提交', uploading: '上传中', submitting: '提交待核对', waiting: '生成中', done: '完成' })[item.stage]}
+                  {job.generations?.map(item => <div key={item.index}>图片 {item.index} 生图 · {generationStages[item.stage]}
                     {item.remoteId && <span> · {item.remoteId}</span>}
                     {item.images?.map((url, index) => <button key={index} className="app-tool-button"
                       onClick={() => void perform(() => openImageResult(url))}>打开成品 {index + 1}</button>)}
@@ -306,13 +312,26 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
           </ul>
         </div>
         {page === '成品生产' && <div className="production-panel" aria-label="成品生产">
-          <div className="app-preview-toolbar"><strong>生图记录</strong><p>查看各任务的生图状态和成品。</p></div>
-          {!jobs.some(job => job.generations?.length) && <div className="app-preview-empty"><LineIcon name="package" />暂无生图记录</div>}
-          <ul className="materials-queue">{jobs.filter(job => job.generations?.length).map(job => <li key={job.id}>
+          <div className="app-preview-toolbar"><div className="app-toolbar-row">
+            <strong>生产任务</strong>
+            {queue?.active && <button className="app-tool-button app-toolbar-end" disabled={busy} onClick={() => void perform(host.pause)}>
+              <LineIcon name="pause" />暂停</button>}
+          </div></div>
+          {!productionJobs.length && <div className="app-preview-empty"><LineIcon name="package" />在物料准备中选择图片生成，再开始批量生产。</div>}
+          <ul className="materials-queue">{productionJobs.map(job => <li key={job.id}>
             <details open><summary>{job.place} · {statuses[job.status]}</summary>
-              {job.error && <p role="alert">{job.error}</p>}
-              {job.generations.map(item => <div key={item.index}>
-                图片 {item.index} · {({ planned: '待提交', uploading: '上传中', submitting: '提交待核对', waiting: '生成中', done: '完成' })[item.stage]}
+              <AdapterAlert job={job} />
+              {job.error && !job.adapterIssue && <p role="alert">{job.error}</p>}
+              {job.status === 'pending' && <p>等待采集封面</p>}
+              {job.status === 'running' && !job.generations?.length && <p>{job.phase === 'generation-check'
+                ? '正在确认生图输入' : job.phase === 'search' || job.phase === 'images' ? '正在准备封面' : '正在核验封面'}</p>}
+              {job.status === 'done' && job.generations?.length === 0 && <p>没有符合筛选条件的参考图，本次未提交生图。</p>}
+              {job.status === 'done' && !job.generations && <p>已保存核验结果，本次未提交生图。</p>}
+              {(job.status === 'uncertain' || job.status === 'review' || job.status === 'failed') &&
+                <button className="app-tool-button" onClick={() => setPage('物料准备')}>前往物料准备处理</button>}
+              {job.generations?.map(item => <div key={item.index}>
+                图片 {item.index} · {generationStages[item.stage]}
+                {item.remoteId && <span> · {item.remoteId}</span>}
                 {item.images?.map((url, index) => <button key={index} className="app-tool-button"
                   onClick={() => void perform(() => openImageResult(url))}>打开成品 {index + 1}</button>)}
               </div>)}
@@ -321,6 +340,7 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
                   onClick={() => void perform(() => host.recoverGeneration(job))}>查询已提交任务</button>}
             </details>
           </li>)}</ul>
+          {readError && <p role="alert">{readError}</p>}
           {actionError && <p role="alert">{actionError}</p>}
         </div>}
         {page === '物料准备' && <footer className="app-content-footer">共 {jobs.length} 项　待处理 {pending} 项</footer>}

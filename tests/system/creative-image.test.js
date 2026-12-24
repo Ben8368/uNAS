@@ -117,6 +117,14 @@ test('图片变化或授权撤销时停止；提交异常后恢复只查询已�
   }
 });
 
+test('没有合格参考图时保留空生图记录并结束任务', async () => {
+  const f = await generationFixture();
+  await generateImages(f.job, [], f.save, signal, f.services, f.workflow, f.driver, f.artifact, f.saveReceipt);
+  assert.equal(f.job.status, 'done');
+  assert.deepEqual(f.job.generations, []);
+  assert.deepEqual(f.events.map(([kind]) => kind), ['save', 'save', 'save']);
+});
+
 function transport() {
   const calls = [];
   const request = async (operation, payload) => {

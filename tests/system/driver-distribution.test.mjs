@@ -22,14 +22,15 @@ test('driver publishing binds immutable signed assets and preserves revocations'
   }
   const options = { key: privateKey, sequence: 1, output: root };
   const { tag, driver } = await buildDriverDistribution(options);
-  assert.equal(tag, 'driver-xhs-search-v0.0.1');
-  assert.equal(driver.version, '0.0.1');
+  assert.equal(tag, 'driver-xhs-search-v0.0.2');
+  assert.equal(driver.version, '0.0.2');
   const index = join(root, 'drivers.json');
   const file = join(root, tag, 'driver.json');
   const bytes = await readFile(file);
+  assert.equal(document(bytes).endpoint, 'https://so.xiaohongshu.com/api/sns/web/v2/search/notes');
   assert.deepEqual(document(await readFile(index)).driver, driver);
   assert.equal(createHash('sha256').update(bytes).digest('hex'), driver.sha256);
-  assert.equal(document(bytes).operation, 'read-search-covers');
+  assert.equal(document(bytes).operation, 'read-search-response');
   await buildDriverDistribution({ ...options, sequence: 2, revokedDigests: [driver.sha256] });
   assert.deepEqual(await readFile(file), bytes);
   const revoked = document(await readFile(index));

@@ -8,7 +8,7 @@ const key = publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
 const hash = text => createHash('sha256').update(text).digest('hex');
 const definition = {
   type: 'site-driver', schemaVersion: 1, id: 'xhs-search', version: '1.0.0',
-  origin: 'https://www.xiaohongshu.com', operation: 'read-search-covers', selectors: { card: '.card', cover: 'img' },
+  origin: 'https://www.xiaohongshu.com', operation: 'read-search-response', endpoint: 'https://so.xiaohongshu.com/api/sns/web/v2/search/notes',
 };
 
 function envelope(document, keyId = 'core-driver-v1') {
@@ -27,7 +27,7 @@ const document = {
 test('driver verification requires a separate trust root, fixed scope, digest, and current catalog', async () => {
   const { driver, fence } = await verifyDriverCatalog(envelope(document), key, now);
   assert.deepEqual(driver, identity);
-  assert.equal((await verifySearchDriver(asset, key, driver, fence.expires)).card, '.card');
+  assert.equal((await verifySearchDriver(asset, key, driver, fence.expires)).endpoint, 'https://so.xiaohongshu.com/api/sns/web/v2/search/notes');
   await assert.rejects(verifyDriverCatalog(envelope(document, 'core-app-v1'), key, now), /密钥标识/);
   await assert.rejects(verifyDriverCatalog(envelope(document), key, now + 60_000), /有效期/);
   await assert.rejects(verifySearchDriver(asset + ' ', key, driver, fence.expires), /摘要/);

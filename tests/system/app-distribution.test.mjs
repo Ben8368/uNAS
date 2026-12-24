@@ -90,7 +90,7 @@ test('signed catalog binds the versioned app assets and omits a revoked version'
   await assert.rejects(buildSampleDistribution({ ...options, sequence: 0 }), /sequence/);
 
   const bundles = await buildAppDistribution({ ...options, sequence: 3, revokedManifestDigests: [] });
-  const versions = new Map([['location-check', '0.0.4'], ['doubao-adapter', '0.0.4'], ['xhs-adapter', '0.0.2']]);
+const versions = new Map([['location-check', '0.0.4'], ['doubao-adapter', '0.0.4'], ['xhs-adapter', '0.0.2']]);
   const minimumHostVersions = new Map([['location-check', '0.0.4'], ['doubao-adapter', '0.0.4'], ['xhs-adapter', '0.0.4']]);
   assert.ok(bundles.every(({ entry }) => entry.version === (versions.get(entry.id) ?? '0.0.1')
     && entry.requirements.minimumHostVersion === (minimumHostVersions.get(entry.id) ?? '0.0.1')));

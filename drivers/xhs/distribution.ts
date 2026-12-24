@@ -1,4 +1,5 @@
 import { sha256, verifySignedDocument } from '@webos/runtime-sdk/distribution';
+import { searchEndpoint } from './response';
 
 declare const __CORE_DRIVER_PUBLIC_KEY_B64__: string;
 const keyId = 'core-driver-v1';
@@ -8,7 +9,7 @@ const digestPattern = /^[a-f0-9]{64}$/;
 const maxLifetime = 30 * 24 * 60 * 60 * 1000;
 
 export type DriverIdentity = { id: 'xhs-search'; version: string; sha256: string };
-export type SearchDriver = { identity: DriverIdentity; expires: number; card: string; cover: string };
+export type SearchDriver = { identity: DriverIdentity; expires: number; endpoint: string };
 type Fence = { sequence: number; digest: string; expires: number; enabled: boolean; revokedDigests: string[]; releaseTag?: string };
 type Distribution = {
   catalog(): Promise<string>;
@@ -44,13 +45,12 @@ export async function verifyDriverCatalog(text: string, key: string, now = Date.
 export async function verifySearchDriver(text: string, key: string, identity: DriverIdentity, expires: number): Promise<SearchDriver> {
   if (await sha256(new TextEncoder().encode(text)) !== identity.sha256) throw new Error('驱动摘要与目录不一致。');
   const { document } = await verifySignedDocument(text, key, keyId, 'site-driver', '驱动');
-  const { card, cover } = document.selectors ?? {};
-  const validSelector = (value: unknown) => typeof value === 'string' && value.length <= 500 && Boolean(value.trim());
+  const { endpoint } = document;
   if (document.id !== id || document.version !== identity.version || document.origin !== 'https://www.xiaohongshu.com'
-    || document.operation !== 'read-search-covers' || !validSelector(card) || !validSelector(cover)) {
+    || document.operation !== 'read-search-response' || endpoint !== searchEndpoint) {
     throw new Error('签名驱动与内置只读接口不兼容。');
   }
-  return { identity, expires, card, cover };
+  return { identity, expires, endpoint };
 }
 
 export async function resolveSearchDriver(distribution?: Distribution): Promise<SearchDriver> {

@@ -1,3 +1,4 @@
+import { visionNetwork } from './vision-network';
 export { capabilityMatrix } from './matrix';
 export type StorageChange = chrome.storage.StorageChange;
 export type CpuInfo = chrome.system.cpu.CpuInfo;
@@ -62,6 +63,14 @@ export async function readSearchResponse(tabId: number, documentId: string, key:
     return { status, text };
   }, [key, addresses]);
   return result;
+}
+
+export function executeVisionAction(
+  target: Pick<chrome.scripting.InjectionTarget, 'tabId' | 'documentIds'>,
+  action: 'upload' | 'request' | 'read',
+  input: unknown,
+) {
+  return executeTopFrame(target, 'MAIN', visionNetwork, [action, input]);
 }
 
 export const browserPermissions = {
