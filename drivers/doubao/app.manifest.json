@@ -1,10 +1,12 @@
 {
-  "version": "0.0.3",
+  "version": "0.0.4",
   "title": "豆包",
   "description": "独立安装和更新的豆包聊天页面适配。",
-  "minimumHostVersion": "0.0.1",
+  "minimumHostVersion": "0.0.4",
   "runtime": "site-adapter",
-  "origins": ["https://www.doubao.com/*"],
+  "origins": [
+    "https://www.doubao.com/*"
+  ],
   "hostApiVersion": 5,
   "capabilities": [],
   "id": "doubao-adapter",
@@ -13,8 +15,7 @@
   "osApi": 1,
   "category": "AI",
   "provides": [
-    "ai.vision.v1",
-    "images.paste.v1"
+    "ai.vision.v1"
   ],
   "service": "service.ts",
   "validator": "validate.ts",

@@ -1,4 +1,3 @@
-import { imageAction } from './vision';
 export { capabilityMatrix } from './matrix';
 export type StorageChange = chrome.storage.StorageChange;
 export type CpuInfo = chrome.system.cpu.CpuInfo;
@@ -102,8 +101,4 @@ export function browserFeatures(api: typeof chrome = chrome) {
     cpu: typeof api.system?.cpu?.getInfo === 'function',
     memory: typeof api.system?.memory?.getInfo === 'function',
   };
-}
-
-export function executeImageAction(target: { tabId: number; documentIds: string[] }, action: 'uploads' | 'request', input: any) {
-  return executeTopFrame(target, 'MAIN', imageAction, [action, input]);
 }

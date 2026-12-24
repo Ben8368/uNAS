@@ -249,7 +249,7 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     }
     if (url.startsWith('https://img.xhscdn.com/'))
       return route.fulfill({ body: photo, contentType: 'image/webp' });
-    if (url.startsWith('https://www.xiaohongshu.com/search_result/' + notes[0].id))
+    if (url.startsWith('https://www.xiaohongshu.com/search_result/' + notes[0].id) || url.startsWith('https://www.xiaohongshu.com/explore/' + notes[0].id))
       return route.fulfill({ body: '<meta charset="utf-8"><p>测试笔记</p>', contentType: 'text/html' });
     if (url.startsWith('https://www.xiaohongshu.com/'))
       return route.fulfill({ body: searchPage, contentType: 'text/html' });
@@ -497,48 +497,30 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
   await frame.getByRole('checkbox').check();
   await frame.getByText('开始核验').click();
   try {
-    await frame.locator('summary').filter({ hasText: '运行中' }).waitFor();
-    const isDoubaoPage = (page) => {
-      try { return new URL(page.url()).origin === 'https://www.doubao.com'; }
-      catch { return false; }
-    };
-    for (let i = 0; i < 120 && !context.pages().some(isDoubaoPage); i++)
-      await page.waitForTimeout(120);
-    assert.ok(context.pages().some(isDoubaoPage), '必须打开合成会话');
-    const address = 'https://www.doubao.com/chat/' + conversationId;
-    for (let i = 0; i < 160 && !context.pages().some(p => p.url() === address); i++) await page.waitForTimeout(120);
-    const chat = context.pages().find(p => p.url() === address);
-    assert.ok(chat, '直发后必须按服务端会话地址读取回复');
-    await chat.waitForLoadState();
-    assert.equal(sent.length, 1);
-    assert.deepEqual(sent[0].attachments.map(item => item.image.key), [0, 1, 2, 3, 4].map(i => 'remote-' + i));
-    assert.equal(await chat.evaluate(() => localStorage.getItem('clicked')), null);
-    assert.equal(await chat.evaluate(() => localStorage.getItem('pastes')), '1');
-    assert.equal(await chat.evaluate(() => localStorage.getItem('fileChanged')), null);
-    assert.deepEqual(await chat.evaluate(() => JSON.parse(localStorage.getItem('pastedNames'))),
-      [1, 2, 3, 4, 5].map(index => 'image_' + index + '.webp'));
-    assert.equal(await sw.evaluate(async () => (await chrome.downloads.search({})).length), earlierDownloads);
-    // 关闭桌面后，独立的后台应继续读取并持久化结果。
-    await page.goto('about:blank');
-    await chat.evaluate((token) => window.seedReply(token), sent[0].token);
-    await page.waitForTimeout(4800);
-    await page.goto(url);
-    await ready();
-    await frame.locator('#desktop-location-check').click();
+    await frame.locator('summary').filter({ hasText: place + ' · 失败' }).waitFor();
+    await frame.locator('summary').filter({ hasText: place + ' · 失败' }).press('Enter');
+    await frame.getByText(/豆包网络上传尚未启用/).first().waitFor();
+    assert.equal(sent.length, 0);
+    assert.ok(!context.pages().some(p => p.url().startsWith('https://www.doubao.com/')));
+    await appWindow.getByLabel('AI 筛选').selectOption('');
+    await appWindow.getByText('重试失败任务').click();
+    await appWindow.getByText('收集物料').click();
     const completed = frame.locator('summary').filter({ hasText: place + ' · 完成' });
-    await completed.waitFor({ timeout: 16000 });
-    await completed.press('Enter');
-    assert.equal(await frame.getByText('打开笔记', { exact: true }).count(), 10);
-    const collected = frame.locator('.materials-queue li').filter({ hasText: 'St. · 完成' }).getByText('打开笔记', { exact: true }).first();
-    assert.equal(await collected.isEnabled(), true);
-    const opened = context.waitForEvent('page', { timeout: 6000 });
-    const aiNotes = frame.locator('.materials-queue li').filter({ hasText: '图片 1 · 匹配 · 高 · 合成核验依据' });
-    await aiNotes.getByText('打开笔记', { exact: true }).first().press('Enter');
-    const note = await opened;
-    await note.waitForURL('https://www.xiaohongshu.com/search_result/' + notes[0].id + '?source=test', { timeout: 5000 });
-    await note.getByText('测试笔记').waitFor({ timeout: 3000 });
-    await note.close();
-    await aiNotes.getByText('下载封面', { exact: true }).first().press('Enter');
+    await completed.waitFor({ timeout: 25000 });
+    if (!await completed.evaluate(el => el.parentElement.open)) await completed.click();
+    const row = frame.locator('.materials-queue li').filter({ hasText: place + ' · 完成' });
+    assert.equal(await row.getByText('打开笔记', { exact: true }).count(), 5);
+    assert.ok(await row.getByText('打开笔记', { exact: true }).first().isEnabled(), '笔记入口应已启用');
+    await row.getByText('打开笔记', { exact: true }).first().click();
+    const expectedNote = 'https://www.xiaohongshu.com/explore/' + notes[0].id;
+    let noteTab;
+    for (let i = 0; i < 50 && !noteTab; i++) {
+      await page.waitForTimeout(120);
+      noteTab = await sw.evaluate(async address => (await chrome.tabs.query({})).find(tab => tab.url === address)?.id, expectedNote);
+    }
+    assert.ok(noteTab, '必须打开响应中的笔记地址');
+    await sw.evaluate(id => chrome.tabs.remove(id), noteTab);
+    await row.getByText('下载封面', { exact: true }).first().press('Enter');
     let saved;
     for (let i = 0; i < 50 && !saved; i++) {
       await page.waitForTimeout(120);
@@ -570,7 +552,7 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
   await logs.getByText('收到搜索响应 · HTTP 429', { exact: true }).waitFor();
   await logs.getByText(/搜索图片失败 · 响应无效/).waitFor();
   await logs.getByRole('button', { name: '关闭日志' }).click();
-  assert.equal(sent.length, 1);
+  assert.equal(sent.length, 0);
   assert.equal(downloads, 1);
   offline = true;
   await page.reload();

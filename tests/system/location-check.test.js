@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { historyRecords } from '../../apps/auto-oai/src/history.ts';
 import test from 'node:test';
 import { createLocationController } from '../../apps/auto-oai/src/controller.ts';
-import { chatSettings, reconnectChat } from '../../drivers/doubao/service.ts';
+import { assertVisionReady, readChat } from '../../drivers/doubao/service.ts';
 import { defaults, emptyJob, migrateLegacy } from '../../apps/auto-oai/src/state.ts';
 import { readLocationDefinition } from '../../apps/auto-oai/src/definition.ts';
 import { exportCSV } from '../../apps/auto-oai/src/workflow-data.ts';
@@ -20,15 +20,9 @@ test('只读历史只导出完成的结果，不传播队列、授权或会话�
     [{ id: 'location-check', version: '1.1.0', recordId: 'task1', result: '杭州\n图片 1 · 匹配 · 高 · 测试' }]);
 });
 
-test('签名适配包只替换默认选择器，保留旧队列逐项覆盖', () => {
-  const adapter = { id: 'doubao-adapter', origin, editor: '#editor', send: '#send', composer: '#box', attachments: '#files', reply: '#reply' };
-  const fields = ['editor', 'send', 'composer', 'attachments', 'reply'];
-  for (const key of fields) {
-    const settings = { ...defaults, [key]: '.custom' };
-    const actual = chatSettings(settings, adapter);
-    assert.equal('card' in actual || 'cover' in actual || 'delay' in actual, false);
-    for (const field of fields) assert.equal(actual[field], key === field ? '.custom' : adapter[field]);
-  }
+test('豆包网络协议未就绪时在上传前暂停', async () => {
+  assert.throws(() => assertVisionReady(), /网络上传尚未启用/);
+  await assert.rejects(readChat({}, {}, {}, 'token', ''), /查询接口尚未确认/);
 });
 
 test('上传待核对任务只能单独重置，不能批量重试或重置已发送任务', async () => {
@@ -93,6 +87,7 @@ function fixture(overrides = {}) {
     findCovers: async () => Array.from({ length: 5 }, () => ({})),
     resolveSearchDriver: async () => undefined,
     readImage: async () => ({}),
+    assertVisionReady: () => {},
     openChat: async () => ({ chat, release: async () => {}, stopTracking: () => {} }),
     getCorePrompt: async (_place, token, expected) => { assert.deepEqual(expected, core); return token; },
     prepareChat: async () => {},
@@ -122,31 +117,8 @@ test('migration retains settings, original tokens and exportable history and fla
   assert.match(exportCSV(queue.jobs), /保留的视觉依据/);
 });
 
-test('legacy recovery binds only the original task token in the live chat document', async t => {
-  const legacy = { ...emptyJob('one', '旧地点'), aiTab: 4, aiUrl: chat.url, token: 'LC01234567890123456789' };
-  const url = `${origin}/chat/legacy`;
-  const expected = { ...chat, url };
-  const originalChrome = globalThis.chrome;
-  t.after(() => { globalThis.chrome = originalChrome; });
-  let reply = { url, text: legacy.token };
-  globalThis.chrome = {
-    scripting: { async executeScript({ target, args }) {
-      assert.equal(target.tabId, legacy.aiTab);
-      if (!args.length) return [{ frameId: 0, documentId: chat.documentId, result: url }];
-      assert.deepEqual(target.documentIds, [chat.documentId]);
-      assert.equal(args[0], 'reply');
-      assert.equal(args[2].token, legacy.token);
-      return [{ frameId: 0, result: reply }];
-    } },
-  };
-  const signal = new AbortController().signal;
-  assert.deepEqual(await reconnectChat(legacy, signal, defaults), expected);
-  reply = { url, text: '其他任务' };
-  await assert.rejects(reconnectChat(legacy, signal, defaults), /没有原任务编号/);
-  reply = { url, text: legacy.token, composerText: legacy.token };
-  await assert.rejects(reconnectChat(legacy, signal, defaults), /没有原任务编号/);
-  reply = { url: `${origin}/chat/other`, text: legacy.token };
-  await assert.rejects(reconnectChat(legacy, signal, defaults), /已离开原核验会话/);
+test('旧会话在查询协议未确认时停止，不从页面读取草稿', async () => {
+  await assert.rejects(readChat(chat, defaults, {}, 'LC01234567890123456789', chat.url), /查询接口尚未确认/);
 });
 
 test('completed results do not exhaust the location queue, but retry and recovery jobs still use capacity', async () => {

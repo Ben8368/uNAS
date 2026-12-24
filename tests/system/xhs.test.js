@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { imageUrl, matchNotes, noteId, parseSearchResponse } from '../../drivers/xhs/response.ts';
+import { imageUrl, coversFromResponse, noteId, parseSearchResponse } from '../../drivers/xhs/response.ts';
 
 const notes = Array.from({ length: 6 }, (_, i) => ({
   id: i.toString().padStart(24, 'a'), model_type: 'note',
@@ -18,12 +18,10 @@ test('按响应顺序核对笔记，保留页面链接，过滤视频、广告�
     ...notes.slice(1),
   ]));
   assert.deepEqual(items.map(i => i.title), notes.map(i => i.note_card.display_title));
-  const records = [...links].reverse();
-  assert.equal(matchNotes(items, records)[0].noteUrl, links[0][0].url);
-  assert.deepEqual(matchNotes(items, links.slice(1)).map(i => i.title), ['封面1', '封面2', '封面3', '封面4', '封面5']);
-  assert.equal(matchNotes(items, links.slice(2)).length, 4);
-  records[4] = [links[1][0], { text: '广告' }, null, {}];
-  assert.deepEqual(matchNotes(items, records).map(i => i.title), ['封面0', '封面2', '封面3', '封面4', '封面5']);
+  const covers = coversFromResponse(items);
+  assert.equal(covers.length, 5);
+  assert.equal(covers[0].noteUrl, 'https://www.xiaohongshu.com/explore/' + notes[0].id);
+  assert.deepEqual(covers.map(i => i.title), ['封面0', '封面1', '封面2', '封面3', '封面4']);
 });
 
 test('拒绝失败、截断、封面不足和未授权来源，禁止把搜索或用户页面当笔记打开', () => {

@@ -1,4 +1,3 @@
-import { ImageClipboard } from '@webos/driver-sdk/image-clipboard';
 import { assertCoreReady } from '@kernel/wasm';
 import { getCorePrompt, parseCoreReply } from './core';
 import { getLocationWorkflow, getSiteAdapter } from './application';
@@ -15,7 +14,7 @@ export const taskServices = { ...sites, assertCoreReady, getCorePrompt, parseCor
 type Vision = ReturnType<typeof filterDriver>;
 type Search = ReturnType<typeof sourceDriver>;
 export type TaskServices = typeof taskServices & Partial<Pick<Search['service'], 'findCovers' | 'readImage'>
-  & Pick<Vision['service'], 'openChat' | 'prepareChat' | 'sendChat' | 'reconnectChat' | 'readChat'>>;
+  & Pick<Vision['service'], 'assertVisionReady' | 'openChat' | 'prepareChat' | 'sendChat' | 'reconnectChat' | 'readChat'>>;
 type Checkpoint = (patch: Partial<Job>) => Promise<void>;
 type Workflow = Awaited<ReturnType<typeof getLocationWorkflow>>;
 
@@ -61,17 +60,18 @@ export async function recoverReply(job: Job, settings: Settings, save: Checkpoin
 }
 
 export async function executePlace(job: Job, settings: Settings, save: Checkpoint, signal: AbortSignal, services: TaskServices, workflow: Workflow,
-  adapters: { images: SearchAdapter; imagesArtifact?: Artifact; vision?: VisionAdapter; visionArtifact?: Artifact; pasteArtifact?: Artifact; generationArtifact?: Artifact },
+  adapters: { images: SearchAdapter; imagesArtifact?: Artifact; vision?: VisionAdapter; visionArtifact?: Artifact; generationArtifact?: Artifact },
   saveReceipt: SaveGenerationReceipt) {
-  const { search, vision, paste, generation, origins } = resolveSelection(job.selection);
+  const { search, vision, generation, origins } = resolveSelection(job.selection);
   const { findCovers, readImage } = { ...search.service, ...services };
   const target = vision && { ...vision.service, ...services };
+  target?.assertVisionReady();
   const searchSettings = { ...search.service.selectors, ...settings };
   const chatSettings = vision && { ...vision.service.selectors, ...settings };
   await services.requireSitePermissions(origins);
   const core = await services.assertCoreReady();
   await save({ core });
-  const clipboard = new ImageClipboard(signal);
+  const visionImages: ImageFile[] = [];
   const generationImages: ImageFile[] = [];
   let opened: Awaited<ReturnType<TaskServices['openChat']>>;
   let chat: Chat;
@@ -105,13 +105,13 @@ export async function executePlace(job: Job, settings: Settings, save: Checkpoin
               throw error;
             });
             if (generation) { image = await generationImage(image, index); generationImages.push(image); }
-            clipboard.copy(image);
+            if (vision) visionImages.push(image);
           }
           if (generation) await save({ imageHashes: await Promise.all(generationImages.map(imageHash)) });
           break;
         }
         case 'open-chat':
-          opened = await target.openChat(chatSettings, adapters.vision, signal, 'paste');
+          opened = await target.openChat(chatSettings, adapters.vision, signal);
           chat = opened.chat;
           break;
         case 'build-prompt':
@@ -120,14 +120,11 @@ export async function executePlace(job: Job, settings: Settings, save: Checkpoin
         case 'prepare-chat':
           await services.getLocationWorkflow(workflow.artifact);
           await services.getSiteAdapter(vision, adapters.visionArtifact);
-          await services.getSiteAdapter(paste, adapters.pasteArtifact);
           await services.requireSitePermissions(origins);
           await services.assertCoreReady(core);
           await save({ chat, aiUrl: chat.url, phase: 'uploading' });
           signal.throwIfAborted();
-          await clipboard.paste(5, images =>
-            target.prepareChat(chat, chatSettings, adapters.vision, images, prompt, job.token, signal,
-              paste?.service.pasteImages ?? (() => { throw new Error('缺少图片交接能力。'); })));
+          await target.prepareChat(chat, chatSettings, adapters.vision, visionImages, prompt, job.token, signal);
           await save({ phase: 'prepared' });
           break;
         case 'submit':
@@ -156,7 +153,7 @@ export async function executePlace(job: Job, settings: Settings, save: Checkpoin
       }
     }
   } finally {
-    clipboard.clear();
+    visionImages.length = 0;
     generationImages.length = 0;
     opened?.stopTracking();
   }

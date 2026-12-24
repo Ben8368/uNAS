@@ -49,7 +49,7 @@ export function createLocationController(store: QueueStore, schedule: (active: b
   }
 
   async function authorizeSelection(selection: Selection) {
-    const { search, vision, paste, generation, origins } = resolveSelection(selection);
+    const { search, vision, generation, origins } = resolveSelection(selection);
     if (generation) validateGenerationSettings(selection.generation.settings, generation.service.models);
     if (selection.generation?.inputs && (!['all', 'matched-high'].includes(selection.generation.inputs)
       || selection.generation.inputs === 'matched-high' && !vision)) throw new Error('生图输入策略无效。');
@@ -57,9 +57,8 @@ export function createLocationController(store: QueueStore, schedule: (active: b
     await services.requireSitePermissions(origins);
     const images = await services.getSiteAdapter(search);
     const chat = vision && await services.getSiteAdapter(vision);
-    const handoff = paste && await services.getSiteAdapter(paste);
     const output = generation && await services.getSiteAdapter(generation);
-    return { workflow, images, chat, handoff, output };
+    return { workflow, images, chat, output };
   }
 
   async function processRun(signal: AbortSignal, progress: () => void) {
@@ -186,16 +185,16 @@ export function createLocationController(store: QueueStore, schedule: (active: b
           await checkpoint({ status: 'running', phase: 'search', selection: run.selection, generationAccount: run.generationAccount,
             token: `LC${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}` });
           if (!run.selection) throw new Error('请重新选择物料来源后再开始。');
-          const { workflow, images, chat, handoff, output } = await authorizeSelection(run.selection);
+          const { workflow, images, chat, output } = await authorizeSelection(run.selection);
           const { id, version, manifestSha256 } = workflow.artifact.entry;
-          const artifacts = [images.artifact, ...(chat ? [chat.artifact] : []), ...(handoff && (!chat || handoff.artifact.entry.id !== chat.artifact.entry.id) ? [handoff.artifact] : []), ...(output ? [output.artifact] : [])];
+          const artifacts = [images.artifact, ...(chat ? [chat.artifact] : []), ...(output ? [output.artifact] : [])];
           const siteApplications = artifacts.map(({ entry }) => ({
             id: entry.id, version: entry.version, manifestSha256: entry.manifestSha256,
           }));
           await checkpoint({ application: { id, version, manifestSha256 }, siteApplications },
             workflow.artifact, ...artifacts);
           await executePlace(job, queue.settings, checkpoint, signal, services, workflow,
-            { images: images.adapter, imagesArtifact: images.artifact, vision: chat?.adapter, visionArtifact: chat?.artifact, pasteArtifact: handoff?.artifact,
+            { images: images.adapter, imagesArtifact: images.artifact, vision: chat?.adapter, visionArtifact: chat?.artifact,
               generationArtifact: output?.artifact }, saveReceipt);
         }
       } catch (error) {
