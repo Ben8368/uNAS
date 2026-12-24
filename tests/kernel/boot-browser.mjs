@@ -296,7 +296,7 @@ chrome.tabs.create = async options => {
       assert.equal(query.get('version_code'), '20800');
       assert.match(query.get('web_tab_id') ?? '', /^[a-f0-9-]{36}$/);
       assert.ok(query.get('tz_name'));
-      assert.equal(query.get('os'), 'windows');
+      assert.equal(query.get('os'), { win32: 'windows', darwin: 'mac', linux: 'linux' }[process.platform]);
       const posted = route.request().postDataJSON();
       assert.equal(posted.client_meta.bot_id, '7338286299411103781');
       assert.equal('last_message_index' in posted.client_meta, false);
