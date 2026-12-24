@@ -2,6 +2,7 @@ import test from 'node:test';
 import { copyKernelFixture } from './copy-kernel-fixture.mjs';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { crc32 } from 'node:zlib';
 import { createHash, sign, generateKeyPairSync } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -16,6 +17,8 @@ const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const json = async (file) => JSON.parse(await readFile(file, 'utf8'));
 
 const endpoint = 'https://so.xiaohongshu.com/api/sns/web/v2/search/notes';
+const productionOrigin = 'https://tec-creative.tec-do.cn';
+const resultUrl = productionOrigin + '/test-result.webp';
 const place = "St. John's";
 const blockedPlace = '北京 夜景';
 const notes = Array.from({ length: 5 }, (_, index) => ({
@@ -39,51 +42,16 @@ const searchPage = `<meta charset="utf-8"><body>
   })();
 </script>`;
 
-const chatPage = `<meta charset="utf-8">
-<div id="input-engine-container">
-  <div data-testid="chat_input_input"><div contenteditable="true" style="height:40px"></div></div>
-  <input type="file" data-testid="upload-file-input" multiple>
-  <button data-testid="chat_input_action_mode">对话</button>
-  <div data-testid="attachment_area"></div>
-</div>
-<pre data-message-role="assistant"></pre>
-<script>
-  const editor = document.querySelector('[contenteditable]');
-  document.querySelector('input').onchange = () => localStorage.setItem('fileChanged', '1');
-  const reply = document.querySelector('pre');
-  const previews = document.querySelector('[data-testid=attachment_area]');
-  const token = location.pathname.split('/').at(-1);
-  function restore() { reply.textContent = localStorage.getItem('reply-' + token) || ''; }
-  editor.onpaste = event => {
-    event.preventDefault();
-    const files = Array.from(event.clipboardData.files);
-    localStorage.setItem('pastes', String(1 + Number(localStorage.getItem('pastes'))));
-    localStorage.setItem('pastedNames', JSON.stringify(files.map(item => item.name)));
-    if (files.some(item => !item.size || !item.type.startsWith('image/'))) return;
-    previews.replaceChildren(...Array.from(files, (item, index) => {
-      const card = document.createElement('div');
-      card.dataset.kind = 'image';
-      card.setAttribute('aria-label', item.name);
-      card.textContent = item.name;
-      const state = { type: 'image', status: 'Uploading', fileName: item.name, size: item.size,
-        localKey: 'local-' + index, imageWidth: 160, imageHeight: 160 };
-      card.__reactFiber$test = { return: { memoizedProps: { attachmentState: state } } };
-      setTimeout(() => Object.assign(state, { status: 'Normal', fileKey: 'remote-' + index, uploadPercent: 100 }),
-        100 * (5 - index));
-      return card;
-    }));
-    const send = document.createElement('button');
-    send.setAttribute('aria-label', '发送');
-    send.textContent = '发送';
-    send.onclick = () => { localStorage.setItem('clicked', '1'); };
-    previews.after(send);
-  };
-  window.seedReply = task => {
-    const images = Array.from({ length: 5 }, (_, i) => ({ index: i + 1, result: '匹配', confidence: '高', reason: '合成核验依据' }));
-    localStorage.setItem('reply-' + token, JSON.stringify({ task, images }) + '\\nEND_' + task);
-    restore();
-  };
-  restore();
+const chatPage = `<meta charset="utf-8"><title>chat</title><script>
+  window._ROUTER_DATA = { loaderData: { chat_layout: { chat_layout: {
+    aid: 497858, pc_version: '3.51.1',
+    accountInfo: { data: { user_id: '123456789' } },
+    launchCore: { web_id: '7721620665224840730' },
+    actionBarBriefList: { request: { bot_id: '7338286299411103781' } }
+  } } } };
+  localStorage.setItem('__tea_cache_tokens_497858', JSON.stringify({ web_id: '7722676459299325449', user_unique_id: '7722676459299325449' }));
+  document.cookie = 's_v_web_id=verify_fixture_fp; path=/';
+  document.cookie = 'flow_user_country=SG; path=/';
 </script>`;
 
 test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 180000 }, async (t) => {
@@ -172,7 +140,13 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
   for (const entry of entries) await writeFile(
     entry,
     (await readFile(entry, 'utf8')) +
-      "\nconst createTab = chrome.tabs.create.bind(chrome.tabs);\nchrome.tabs.create = async options => {\n  if (!options.url?.startsWith('https://www.')) return createTab(options);\n  const tab = await createTab({ ...options, url: 'about:blank' });\n  await new Promise(resolve => setTimeout(resolve, 500));\n  return chrome.tabs.update(tab.id, { url: options.url });\n};\n",
+      `\nconst createTab = chrome.tabs.create.bind(chrome.tabs);
+chrome.tabs.create = async options => {
+  if (!options.url?.startsWith('https://www.') && !options.url?.startsWith('${productionOrigin}/')) return createTab(options);
+  const tab = await createTab({ ...options, url: 'about:blank' });
+  await new Promise(resolve => setTimeout(resolve, 500));
+  return chrome.tabs.update(tab.id, { url: options.url });
+};\n`,
   );
   execFileSync(process.execPath, ['scripts/kernel/build-kernel.mjs', '--release'], {
     cwd: temp,
@@ -233,7 +207,12 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     downloads = 0,
     patchDownloads = 0;
   const sent = [];
+  const production = [];
+  const referenceUrl = productionOrigin + '/test-reference.jpg';
+  const productionId = 'fixture-production-1';
   const conversationId = '12345678901234567';
+  let uploadCount = 0;
+  let replyBody = '';
   await context.route('https://**/*', async (route) => {
     const url = route.request().url();
     const name = new URL(url).pathname;
@@ -249,22 +228,129 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     }
     if (url.startsWith('https://img.xhscdn.com/'))
       return route.fulfill({ body: photo, contentType: 'image/webp' });
-    if (url.startsWith('https://www.xiaohongshu.com/search_result/' + notes[0].id) || url.startsWith('https://www.xiaohongshu.com/explore/' + notes[0].id))
+    if (url.startsWith('https://www.xiaohongshu.com/explore/' + notes[0].id) || url.startsWith('https://www.xiaohongshu.com/search_result/' + notes[0].id))
       return route.fulfill({ body: '<meta charset="utf-8"><p>测试笔记</p>', contentType: 'text/html' });
     if (url.startsWith('https://www.xiaohongshu.com/'))
       return route.fulfill({ body: searchPage, contentType: 'text/html' });
+    if (url === 'https://www.doubao.com/alice/resource/prepare_upload' && route.request().method() === 'POST') {
+      assert.deepEqual(route.request().postDataJSON(), { tenant_id: '5', scene_id: '5', resource_type: 2 });
+      return route.fulfill({ json: { code: 0, data: { service_id: 'svc-fixture', upload_auth_token: {
+        access_key: 'fixture-ak', secret_key: 'fixture-sk', session_token: 'fixture-sts', current_time: new Date().toISOString(),
+      } } } });
+    }
+    if (name === '/top/v1' && url.startsWith('https://www.doubao.com/')) {
+      const params = new URL(url).searchParams;
+      const headers = route.request().headers();
+      assert.equal(headers['x-amz-security-token'], 'fixture-sts');
+      assert.match(headers['x-amz-date'] ?? '', /^\d{8}T\d{6}Z$/);
+      assert.match(headers.authorization ?? '', /^AWS4-HMAC-SHA256 Credential=fixture-ak\/\d{8}\/cn-north-1\/imagex\/aws4_request, SignedHeaders=/);
+      if (params.get('Action') === 'ApplyImageUpload') {
+        assert.equal(params.get('ServiceId'), 'svc-fixture');
+        assert.ok(Number(params.get('FileSize')) > 0 && Number(params.get('FileSize')) < 3 * 1024 * 1024);
+        assert.ok(['.jpg', '.webp'].includes(params.get('FileExtension')));
+        assert.equal(route.request().method(), 'GET');
+        const index = uploadCount++;
+        return route.fulfill({ json: { ResponseMetadata: {}, Result: { UploadAddress: {
+          StoreInfos: [{ StoreUri: 'obj-' + index + '.jpg', Auth: 'tos-auth-' + index }],
+          UploadHosts: ['tos.example.test'], SessionKey: 'sk-' + index,
+        } } } });
+      }
+      assert.equal(params.get('Action'), 'CommitImageUpload');
+      assert.equal(params.get('s'), null);
+      assert.equal(route.request().method(), 'POST');
+      assert.match(headers['x-amz-content-sha256'] ?? '', /^[a-f0-9]{64}$/);
+      const sessionKey = route.request().postDataJSON().SessionKey;
+      const index = Number(sessionKey.split('-')[1]);
+      return route.fulfill({ json: { Result: { Results: [{ Uri: 'raw-' + index, UriStatus: 2000 }],
+        PluginResult: [{ ImageUri: 'upload-' + index + '.jpg' }] } } });
+    }
+    if (url.startsWith('https://tos.example.test/upload/v1/')) {
+      const bytes = route.request().postDataBuffer();
+      const checksum = crc32(bytes).toString(16).padStart(8, '0');
+      assert.equal(route.request().headers()['content-crc32'], checksum);
+      assert.equal(route.request().headers()['x-storage-u'], '123456789');
+      return route.fulfill({ json: { code: 2000, data: { crc32: checksum } } });
+    }
+    if (name === '/im/conversation/batch_get' && route.request().method() === 'POST') {
+      const body = route.request().postDataJSON();
+      assert.equal(body.cmd, 1111);
+      assert.deepEqual(body.uplink_body.batch_get_conv_info_uplink_body.conversation_id, [conversationId]);
+      const messages = replyBody ? [{ message_id: 'm1', user_type: 2, create_time: String(Date.now()),
+        content_blocks_v2: [{ block_type: 10000, content: { text_block: { text: replyBody } } }] }] : [];
+      return route.fulfill({ json: { status_code: 0, downlink_body: { batch_get_conv_info_downlink_body: {
+        conversation_info_list: [{ conversation_id: conversationId, messages }],
+      } } } });
+    }
     if (url.startsWith('https://www.doubao.com/') && name === '/chat/completion') {
-      const { messages } = route.request().postDataJSON();
+      const query = new URL(url).searchParams;
+      assert.equal(query.get('aid'), '497858');
+      assert.equal(query.get('real_aid'), '497858');
+      assert.equal(query.get('device_id'), '7721620665224840730');
+      assert.equal(query.get('pc_version'), '3.51.1');
+      assert.equal(query.get('doubao_pc_version'), '3.51.1');
+      assert.equal(query.get('fp'), 'verify_fixture_fp');
+      assert.equal(query.get('region'), 'SG');
+      assert.equal(query.get('sys_region'), 'SG');
+      assert.equal(query.get('tea_uuid'), '7722676459299325449');
+      assert.equal(query.get('web_id'), '7722676459299325449');
+      assert.equal(query.get('version_code'), '20800');
+      assert.match(query.get('web_tab_id') ?? '', /^[a-f0-9-]{36}$/);
+      assert.ok(query.get('tz_name'));
+      assert.equal(query.get('os'), { win32: 'windows', darwin: 'mac', linux: 'linux' }[process.platform]);
+      const posted = route.request().postDataJSON();
+      assert.equal(posted.client_meta.bot_id, '7338286299411103781');
+      assert.equal('last_message_index' in posted.client_meta, false);
+      assert.equal(posted.option.agent_mode, 1);
+      assert.equal(posted.option.need_deep_think, 10001);
+      assert.equal(posted.option.conversation_init_ext.model_item_key, 'seed-2-2-preview');
+      const { messages, option } = posted;
       const [files, prompt] = messages[0].content_block;
       const attachments = files.content.attachment_block.attachments;
+      assert.equal(attachments.length, 5);
+      assert.ok(attachments.every(item => item.type === 1 && item.image?.uri && ['jpg', 'png', 'jpeg'].includes(item.image?.image_ori?.format)));
       const token = prompt.content.text_block.text.match(/LC[a-zA-Z0-9]{20}/)[0];
+      assert.match(option.unique_key, /^[a-f0-9-]{36}$/);
       sent.push({ token, attachments });
       const ack = JSON.stringify({ ack_client_meta: { conversation_id: conversationId } });
       return route.fulfill({ contentType: 'text/event-stream',
-        body: 'event: SSE_ACK\ndata: ' + ack + '\n\nevent: SSE_REPLY_END\ndata: {"end_type":1}\n\n' });
+        body: 'event: SSE_ACK\ndata: ' + ack + '\n\nevent: SSE_REPLY_END\ndata: {"end_type":1}\n\nevent: SSE_REPLY_END\ndata: {"end_type":2}\n\n' });
     }
     if (url.startsWith('https://www.doubao.com/'))
       return route.fulfill({ body: chatPage, contentType: 'text/html' });
+    if (url.startsWith(productionOrigin + '/')) {
+      const request = route.request();
+      const reply = data => route.fulfill({ json: { code: 0, data } });
+      if (name === '/tool') return route.fulfill({ contentType: 'text/html',
+        body: '<script type="module" src="/assets/main-fixture.js"></script>' });
+      if (name === '/assets/main-fixture.js') return route.fulfill({ contentType: 'text/javascript', body: `
+        const read = response => response.json();
+        export const i = {
+          get: path => fetch('/api' + path).then(read),
+          post: (path, data) => fetch('/api' + path, { method: 'POST', body: data instanceof FormData ? data : JSON.stringify(data) }).then(read),
+        };` });
+      if (name === '/api/profile') return reply({ id: 'fixture-account' });
+      if (name === '/api/chunk_upload/init') {
+        production.push(['upload-init', request.postDataJSON().fileName]);
+        return reply({ uploadId: 'fixture-upload' });
+      }
+      if (name === '/api/chunk_upload/upload') {
+        production.push(['upload-chunk']);
+        return reply({});
+      }
+      if (name === '/api/chunk_upload/complete') {
+        production.push(['upload-complete']);
+        return reply({ url: referenceUrl });
+      }
+      if (name === '/api/ai/workflow/task' && request.method() === 'POST') {
+        production.push(['submit', request.postDataJSON().inputs.refImages.value]);
+        return reply({ id: productionId });
+      }
+      if (name === '/api/ai/workflow/task' && request.method() === 'GET') {
+        production.push(['status', new URL(url).searchParams.get('id')]);
+        return reply({ status: 3, outputs: [{ type: 'image', value: resultUrl }] });
+      }
+      if (url === resultUrl) return route.fulfill({ body: photo, contentType: 'image/webp' });
+    }
     if (name.endsWith('channel.json')) return route.fulfill({ body: images[latest].channel });
     if (latest === 1 && name.endsWith('/' + patch.name)) {
       patchDownloads++;
@@ -350,7 +436,7 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
   assert.deepEqual(await readLogs(), { ok: true, entries: [] });
   await logs.getByRole('button', { name: '关闭日志' }).click();
   await frame.locator('.icon-grid button').first().click();
-  for (const name of ['小红书', '豆包', 'AutoOAI', '安全中心']) {
+  for (const name of ['小红书', '豆包', 'Tec Creative 生图', 'AutoOAI', '安全中心']) {
     await frame.getByLabel('安装' + name, { exact: true }).click();
     await frame.getByRole('button', { name: /^(授权并安装|确认安装)$/ }).click();
     await frame.getByLabel('安装' + name, { exact: true }).waitFor({ state: 'detached' });
@@ -494,33 +580,52 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
   await addPlaces.click();
   await frame.locator('summary').filter({ hasText: place + ' · 待处理' }).waitFor();
   await frame.getByLabel('AI 筛选').selectOption('doubao-adapter');
+  await frame.getByLabel('图片生成').selectOption('tec-creative');
+  assert.equal(await frame.getByLabel('输入图片').inputValue(), 'matched-high');
   await frame.getByRole('checkbox').check();
-  await frame.getByText('开始核验').click();
+  await frame.getByText('开始批量生产').click();
+  const productionPanel = appWindow.locator('.production-panel');
   try {
-    await frame.locator('summary').filter({ hasText: place + ' · 失败' }).waitFor();
-    await frame.locator('summary').filter({ hasText: place + ' · 失败' }).press('Enter');
-    await frame.getByText(/豆包网络上传尚未启用/).first().waitFor();
-    assert.equal(sent.length, 0);
-    assert.ok(!context.pages().some(p => p.url().startsWith('https://www.doubao.com/')));
-    await appWindow.getByLabel('AI 筛选').selectOption('');
-    await appWindow.getByText('重试失败任务').click();
-    await appWindow.getByText('收集物料').click();
+    await productionPanel.getByText(place + ' · 运行中').waitFor();
+    const isDoubaoPage = (page) => {
+      try { return new URL(page.url()).origin === 'https://www.doubao.com'; }
+      catch { return false; }
+    };
+    for (let i = 0; i < 120 && !context.pages().some(isDoubaoPage); i++)
+      await page.waitForTimeout(120);
+    assert.ok(context.pages().some(isDoubaoPage), '必须打开合成会话');
+    const address = 'https://www.doubao.com/chat/' + conversationId;
+    for (let i = 0; i < 160 && !context.pages().some(p => p.url() === address); i++) await page.waitForTimeout(120);
+    const chat = context.pages().find(p => p.url() === address);
+    assert.ok(chat, '直发后必须按服务端会话地址读取回复');
+    await chat.waitForLoadState();
+    assert.equal(sent.length, 1);
+    assert.deepEqual(sent[0].attachments.map(item => item.image.uri), [0, 1, 2, 3, 4].map(i => 'upload-' + i + '.jpg'));
+    await productionPanel.getByText('正在核验封面').waitFor();
+    assert.equal(production.length, 0);
+    assert.equal(await sw.evaluate(async () => (await chrome.downloads.search({})).length), earlierDownloads);
+    // 关闭桌面后，独立的后台应继续读取并持久化结果。
+    await page.goto('about:blank');
+    const images = Array.from({ length: 5 }, (_, i) => ({ index: i + 1, result: '匹配', confidence: i === 2 ? '高' : '中', reason: '合成核验依据' }));
+    replyBody = JSON.stringify({ task: sent[0].token, images }) + '\nEND_' + sent[0].token;
+    await page.waitForTimeout(4800);
+    await page.goto(url);
+    await ready();
+    await frame.locator('#desktop-location-check').click();
     const completed = frame.locator('summary').filter({ hasText: place + ' · 完成' });
     await completed.waitFor({ timeout: 25000 });
-    if (!await completed.evaluate(el => el.parentElement.open)) await completed.click();
-    const row = frame.locator('.materials-queue li').filter({ hasText: place + ' · 完成' });
-    assert.equal(await row.getByText('打开笔记', { exact: true }).count(), 5);
-    assert.ok(await row.getByText('打开笔记', { exact: true }).first().isEnabled(), '笔记入口应已启用');
-    await row.getByText('打开笔记', { exact: true }).first().click();
-    const expectedNote = 'https://www.xiaohongshu.com/explore/' + notes[0].id;
-    let noteTab;
-    for (let i = 0; i < 50 && !noteTab; i++) {
-      await page.waitForTimeout(120);
-      noteTab = await sw.evaluate(async address => (await chrome.tabs.query({})).find(tab => tab.url === address)?.id, expectedNote);
-    }
-    assert.ok(noteTab, '必须打开响应中的笔记地址');
-    await sw.evaluate(id => chrome.tabs.remove(id), noteTab);
-    await row.getByText('下载封面', { exact: true }).first().press('Enter');
+    await completed.press('Enter');
+    assert.equal(await frame.getByText('打开笔记', { exact: true }).count(), 10);
+    const collected = frame.locator('.materials-queue li').filter({ hasText: 'St. · 完成' }).getByText('打开笔记', { exact: true }).first();
+    assert.equal(await collected.isEnabled(), true);
+    const opened = context.waitForEvent('page', { timeout: 6000 });
+    const aiNotes = frame.locator('.materials-queue li').filter({ hasText: '图片 3 · 匹配 · 高 · 合成核验依据' });
+    await aiNotes.getByText('打开笔记', { exact: true }).first().press('Enter');
+    const note = await opened;
+    await note.waitForURL('https://www.xiaohongshu.com/explore/' + notes[0].id, { timeout: 5000 });
+    await note.getByText('测试笔记').waitFor({ timeout: 3000 });
+    await note.close();
+    await aiNotes.getByText('下载封面', { exact: true }).first().press('Enter');
     let saved;
     for (let i = 0; i < 50 && !saved; i++) {
       await page.waitForTimeout(120);
@@ -529,6 +634,18 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
     }
     assert.ok(saved, '必须下载响应中提供的封面');
     assert.equal(hash(await readFile(saved)), hash(photo));
+    await appWindow.getByRole('button', { name: '成品生产' }).click();
+    const result = appWindow.getByRole('button', { name: '打开成品 1' });
+    await result.waitFor();
+    assert.deepEqual(production, [
+      ['upload-init', 'image_3.jpg'], ['upload-chunk'], ['upload-complete'], ['submit', [referenceUrl]], ['status', productionId],
+    ]);
+    const resultPage = context.waitForEvent('page', { timeout: 6000 });
+    await result.click();
+    const openedResult = await resultPage;
+    await openedResult.waitForURL(resultUrl);
+    await openedResult.close();
+    await appWindow.getByRole('button', { name: '物料准备' }).click();
   } catch (error) {
     console.log(
       (
@@ -552,7 +669,7 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
   await logs.getByText('收到搜索响应 · HTTP 429', { exact: true }).waitFor();
   await logs.getByText(/搜索图片失败 · 响应无效/).waitFor();
   await logs.getByRole('button', { name: '关闭日志' }).click();
-  assert.equal(sent.length, 0);
+  assert.equal(sent.length, 1);
   assert.equal(downloads, 1);
   offline = true;
   await page.reload();
@@ -580,6 +697,9 @@ test('Chromium 引导、应用中心、离线启动及双槽恢复', { timeout: 
   assert.equal(downloads, 1);
   await frame.locator('#desktop-location-check').click();
   await frame.locator('summary').filter({ hasText: place + ' · 完成' }).waitFor({ timeout: 30000 });
+  await appWindow.getByRole('button', { name: '成品生产' }).click();
+  await productionPanel.getByText(productionId, { exact: false }).waitFor();
+  assert.equal(production.filter(([operation]) => operation === 'submit').length, 1);
   await page.goto('about:blank');
   await page.goto(url + '#recovery');
   const upload = page.locator('input[type=file]');

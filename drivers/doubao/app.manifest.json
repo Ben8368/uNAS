@@ -1,7 +1,7 @@
 {
   "version": "0.0.4",
   "title": "豆包",
-  "description": "独立安装和更新的豆包聊天页面适配。",
+  "description": "独立安装和更新的豆包网络接口适配。",
   "minimumHostVersion": "0.0.4",
   "runtime": "site-adapter",
   "origins": [

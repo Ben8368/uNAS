@@ -4,6 +4,38 @@
   "origin": "https://www.doubao.com",
   "operations": {
     "prepare": "/alice/resource/prepare_upload",
-    "completion": "/chat/completion"
+    "completion": "/chat/completion",
+    "conversation": "/im/conversation/batch_get",
+    "gateway": "/top/v1",
+    "uploadPrefix": "/upload/v1/",
+    "pagePath": "^/chat(?:/[\\w-]+)?/?$",
+    "completionQuery": "device_platform=web&doubao_device_platform=web&language=zh&pkg_type=release_version&samantha_web=1&use-olympus-account=1&version_code=20800&web_platform=desktop",
+    "completionQueryFields": [
+      { "name": "aid", "source": "window", "path": ["_ROUTER_DATA", "loaderData", "chat_layout", "chat_layout", "aid"] },
+      { "name": "real_aid", "source": "window", "path": ["_ROUTER_DATA", "loaderData", "chat_layout", "chat_layout", "aid"] },
+      { "name": "device_id", "source": "window", "path": ["_ROUTER_DATA", "loaderData", "chat_layout", "chat_layout", "launchCore", "web_id"] },
+      { "name": "pc_version", "source": "window", "path": ["_ROUTER_DATA", "loaderData", "chat_layout", "chat_layout", "pc_version"] },
+      { "name": "doubao_pc_version", "source": "window", "path": ["_ROUTER_DATA", "loaderData", "chat_layout", "chat_layout", "pc_version"] },
+      { "name": "fp", "source": "cookie", "key": "s_v_web_id" },
+      { "name": "region", "source": "cookie", "key": "flow_user_country" },
+      { "name": "sys_region", "source": "cookie", "key": "flow_user_country" },
+      { "name": "tea_uuid", "source": "storage", "key": "__tea_cache_tokens_497858", "field": "user_unique_id" },
+      { "name": "tz_name", "source": "timeZone" },
+      { "name": "web_id", "source": "storage", "key": "__tea_cache_tokens_497858", "field": "web_id" },
+      { "name": "web_tab_id", "source": "tabId" },
+      { "name": "os", "source": "os" }
+    ],
+    "botIdFields": ["_ROUTER_DATA", "loaderData", "chat_layout", "chat_layout", "actionBarBriefList", "request", "bot_id"],
+    "prepareBody": { "tenant_id": "5", "scene_id": "5", "resource_type": 2 },
+    "uploadService": {
+      "name": "imagex", "region": "cn-north-1", "version": "2018-08-01",
+      "applyAction": "ApplyImageUpload", "commitAction": "CommitImageUpload", "fallback": "true"
+    },
+    "userIdFields": ["_ROUTER_DATA", "loaderData", "chat_layout", "chat_layout", "accountInfo", "data", "user_id"],
+    "conversationRequest": {
+      "cmd": 1111, "channel": 2, "version": "1",
+      "uplink": "batch_get_conv_info_uplink_body", "downlink": "batch_get_conv_info_downlink_body", "recent": 20
+    },
+    "messageBlock": 10000
   }
 }

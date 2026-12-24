@@ -279,3 +279,9 @@ export const openSearchSource = (url: string, download: boolean) => call('search
 
 export const requestImageNetwork = (driver: string, operation: string, payload: unknown, account?: string) =>
   call('image-network.request', driver, { operation, payload, account, core: pinned });
+export const uploadVisionImages = (target: any, files: unknown[], network: unknown) =>
+  call('vision.upload', target, { files, network, core: pinned });
+export const requestVisionCompletion = (target: any, body: unknown, token: string, network: unknown) =>
+  call('vision.request', target, { body, token, network, core: pinned });
+export const readVisionConversation = (target: any, conversationId: string, network: unknown) =>
+  call('vision.read', target, { conversationId, network, core: pinned });

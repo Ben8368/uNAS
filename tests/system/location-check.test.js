@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { historyRecords } from '../../apps/auto-oai/src/history.ts';
 import test from 'node:test';
 import { createLocationController } from '../../apps/auto-oai/src/controller.ts';
-import { assertVisionReady, readChat } from '../../drivers/doubao/service.ts';
+import { reconnectChat } from '../../drivers/doubao/service.ts';
 import { defaults, emptyJob, migrateLegacy } from '../../apps/auto-oai/src/state.ts';
 import { readLocationDefinition } from '../../apps/auto-oai/src/definition.ts';
 import { exportCSV } from '../../apps/auto-oai/src/workflow-data.ts';
@@ -20,9 +20,21 @@ test('只读历史只导出完成的结果，不传播队列、授权或会话�
     [{ id: 'location-check', version: '1.1.0', recordId: 'task1', result: '杭州\n图片 1 · 匹配 · 高 · 测试' }]);
 });
 
-test('豆包网络协议未就绪时在上传前暂停', async () => {
-  assert.throws(() => assertVisionReady(), /网络上传尚未启用/);
-  await assert.rejects(readChat({}, {}, {}, 'token', ''), /查询接口尚未确认/);
+test('网络适配只使用固定接口，旧队列中的选择器配置不影响任务执行', async () => {
+  const legacy = { ...defaults, card: '.custom', editor: '.custom', delay: 15, timeout: 300 };
+  const store = stored({ ...migrateLegacy(), settings: legacy });
+  const found = [];
+  const services = fixture({
+    findCovers: async (query, settings, _signal, adapter) => {
+      found.push([query, settings?.delay, adapter.id]);
+      return Array.from({ length: 5 }, () => ({}));
+    },
+  });
+  const controller = createLocationController(store, async () => {}, services);
+  await controller.command({ type: 'add', places: ['杭州西湖'] });
+  await controller.command({ type: 'start', consent: false, selection: { source: 'xhs-adapter', extra: '' } });
+  await controller.kick();
+  assert.deepEqual(found, [['杭州西湖', legacy.delay, 'xhs-adapter']]);
 });
 
 test('上传待核对任务只能单独重置，不能批量重试或重置已发送任务', async () => {
@@ -87,7 +99,6 @@ function fixture(overrides = {}) {
     findCovers: async () => Array.from({ length: 5 }, () => ({})),
     resolveSearchDriver: async () => undefined,
     readImage: async () => ({}),
-    assertVisionReady: () => {},
     openChat: async () => ({ chat, release: async () => {}, stopTracking: () => {} }),
     getCorePrompt: async (_place, token, expected) => { assert.deepEqual(expected, core); return token; },
     prepareChat: async () => {},
@@ -117,8 +128,40 @@ test('migration retains settings, original tokens and exportable history and fla
   assert.match(exportCSV(queue.jobs), /保留的视觉依据/);
 });
 
-test('旧会话在查询协议未确认时停止，不从页面读取草稿', async () => {
-  await assert.rejects(readChat(chat, defaults, {}, 'LC01234567890123456789', chat.url), /查询接口尚未确认/);
+test('恢复只重用仍绑定原聊天文档的标签页，绑定失效后按原会话地址重新打开', async t => {
+  const originalChrome = globalThis.chrome;
+  t.after(() => { globalThis.chrome = originalChrome; });
+  const address = `${origin}/chat/12345678901234567`;
+  const signal = new AbortController().signal;
+  const legacy = { ...emptyJob('one', '旧地点'), chat: { ...chat, url: address }, aiUrl: address, token: 'LC01234567890123456789' };
+
+  globalThis.chrome = {
+    tabs: {
+      async create() { assert.fail('原标签页仍绑定原会话时不得重新打开'); },
+      async get(id) { return { id, status: 'complete', url: address, active: false, pinned: false }; },
+    },
+    scripting: { async executeScript() {
+      return [{ frameId: 0, documentId: chat.documentId, result: address }];
+    } },
+  };
+  assert.deepEqual(await reconnectChat(legacy, signal, defaults), { tabId: chat.tabId, documentId: chat.documentId, url: address });
+
+  const opened = [];
+  globalThis.chrome = {
+    tabs: {
+      async create(options) { opened.push(options); return { id: 9 }; },
+      async get(id) { return { id, status: 'complete', url: id === 9 ? address : `${origin}/chat/other`, active: false, pinned: false }; },
+    },
+    scripting: { async executeScript({ target }) {
+      return target.tabId === 9
+        ? [{ frameId: 0, documentId: 'doc-new', result: address }]
+        : [{ frameId: 0, documentId: 'doc-other', result: `${origin}/chat/other` }];
+    } },
+  };
+  assert.deepEqual(await reconnectChat(legacy, signal, defaults), { tabId: 9, documentId: 'doc-new', url: address });
+  assert.deepEqual(opened, [{ url: address, active: false }]);
+
+  await assert.rejects(reconnectChat({ ...emptyJob('two', '缺少地址'), aiUrl: origin + '/chat/' }, signal, defaults), /没有可核对的会话地址/);
 });
 
 test('completed results do not exhaust the location queue, but retry and recovery jobs still use capacity', async () => {

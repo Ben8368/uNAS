@@ -1,12 +1,12 @@
 import { browserTabs, executeTopFrame } from '@kernel/browser';
 import { loadedTab, waitFor, type ImageFile } from '@webos/driver-sdk/page';
-import { type Cover, type SearchSelectors as Settings, type SearchAdapter } from '@webos/driver-sdk/contracts';
+import { type Cover, type SearchAdapter } from '@webos/driver-sdk/contracts';
 import { origin } from './validate';
 import { requireCurrentSearchDriver, resolveSearchDriver } from './distribution';
 import { imageUrl, coversFromResponse, noteId, parseSearchResponse, searchEndpoint } from './response';
 import { recordDiagnostic } from '@webos/runtime-sdk/diagnostic-writer';
 
-export const selectors = { card: '', cover: '' };
+export const selectors = { endpoint: searchEndpoint };
 export const searchUrl = (place: string) => `${origin}/search_result/?keyword=${encodeURIComponent(place)}&source=web_search_source_normal`;
 
 // 网站在同一文档内切换到综合结果地址，部分浏览器会同时去掉末尾斜杠。
@@ -23,8 +23,9 @@ function matchesSearch(raw: string, addresses: string[]) {
   return addresses.includes(url.href);
 }
 
-export async function findCovers(place: string, settings: Settings, signal: AbortSignal, adapter: SearchAdapter) {
+export async function findCovers(place: string, settings: { endpoint?: string }, signal: AbortSignal, adapter: SearchAdapter) {
   signal.throwIfAborted();
+  if (adapter.endpoint && adapter.endpoint !== searchEndpoint) throw new Error('小红书搜索接口配置无效。');
   const module = adapter.id;
   const start = Date.now();
   const duration = () => Math.min(600_000, Math.max(0, Date.now() - start));

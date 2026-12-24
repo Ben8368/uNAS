@@ -1,7 +1,7 @@
 {
   "version": "0.0.2",
   "title": "小红书",
-  "description": "独立安装和更新的小红书页面适配。",
+  "description": "独立安装和更新的小红书网络接口适配。",
   "minimumHostVersion": "0.0.4",
   "runtime": "site-adapter",
   "origins": [

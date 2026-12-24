@@ -44,7 +44,7 @@ export function parseSearchResponse({ status, text }: { status: number; text: st
       invalid('无法确认小红书图文笔记类型或编号。');
     if (seen.has(id)) continue;
     const cover = card.cover;
-    const info = cover?.info_list ?? cover?.infoList;
+    const info = cover?.info_list ?? cover?.infoList ?? card.image_list?.[0]?.info_list ?? card.image_list?.[0]?.infoList;
     const standard = Array.isArray(info) && info.find(i => (i?.image_scene ?? i?.imageScene) === 'WB_DFT');
     const raw = cover?.url_default || cover?.urlDefault || standard?.url || cover?.url;
     if (typeof raw !== 'string') invalid('小红书搜索响应缺少封面。');
