@@ -1,16 +1,12 @@
 import { browserTabs, executeTopFrame } from '@kernel/browser';
-import { loadedTab, SiteAdapterError, waitFor, type ImageFile } from '@webos/driver-sdk/page';
+import { loadedTab, waitFor, type ImageFile } from '@webos/driver-sdk/page';
 import { type Cover, type SearchSelectors as Settings, type SearchAdapter } from '@webos/driver-sdk/contracts';
 import { origin } from './validate';
 import { requireCurrentSearchDriver, resolveSearchDriver } from './distribution';
-import { readSearch } from './xhs';
-import { imageUrl, matchNotes, noteId, parseSearchResponse, searchEndpoint, type SearchItem } from './response';
+import { imageUrl, coversFromResponse, noteId, parseSearchResponse, searchEndpoint } from './response';
 import { recordDiagnostic } from '@webos/runtime-sdk/diagnostic-writer';
 
-export const selectors = {
-  card: 'section.note-item, div.note-item',
-  cover: 'a.cover img, img.cover, a[href*="/explore/"] img, a[href*="/search_result/"] img',
-};
+export const selectors = { card: '', cover: '' };
 export const searchUrl = (place: string) => `${origin}/search_result/?keyword=${encodeURIComponent(place)}&source=web_search_source_normal`;
 
 // 网站在同一文档内切换到综合结果地址，部分浏览器会同时去掉末尾斜杠。
@@ -40,8 +36,7 @@ export async function findCovers(place: string, settings: Settings, signal: Abor
     const current = await resolveSearchDriver();
     signal.throwIfAborted();
     await requireCurrentSearchDriver(current);
-    const card = settings.card === selectors.card ? current.card : settings.card;
-    const cover = settings.cover === selectors.cover ? current.cover : settings.cover;
+    void settings;
     const { openSearchPage, readSearchResponse } = await import('@webos/runtime-sdk/boot');
     signal.throwIfAborted();
     code = 'page-changed';
@@ -49,26 +44,17 @@ export async function findCovers(place: string, settings: Settings, signal: Abor
     await loadedTab(id, origin, signal);
     const { documentId, result: href } = await executeTopFrame({ tabId: id }, 'ISOLATED', () => location.href, []);
     if (!documentId || !matchesSearch(href, addresses)) throw new Error('无法确认小红书搜索任务页面。');
-    let items: SearchItem[];
     const covers = await waitFor<Cover[]>(async () => {
       code = 'page-changed';
       const tab = await browserTabs.get(id);
       if (tab.active || tab.pinned || !matchesSearch(tab.url, addresses) || tab.pendingUrl && tab.pendingUrl !== tab.url)
         throw new Error('搜索任务页面已变化。');
-      const { result } = await executeTopFrame({ tabId: id, documentIds: [documentId] }, 'ISOLATED', readSearch, [place, card, cover]);
-      if (result.error) throw new Error(result.error);
-      if (!items) {
-        code = 'response-timeout';
-        const response = await readSearchResponse(id, documentId);
-        if (!response) return { timeoutError: new SiteAdapterError('xhs-adapter', '未能获取当前关键词的搜索响应。') };
-        code = 'response-invalid';
-        recordDiagnostic({ module, event: 'search-response', level: response.status === 200 ? 'normal' : 'warning', status: response.status });
-        items = parseSearchResponse(response);
-      }
-      code = 'cover-link-mismatch';
-      const covers = matchNotes(items, result.records);
-      if (covers.length !== 5) return { timeoutError: new SiteAdapterError('xhs-adapter', '无法将搜索结果与五条笔记链接对应。') };
-      return { value: covers };
+      code = 'response-timeout';
+      const response = await readSearchResponse(id, documentId);
+      if (!response) return { reason: '等待当前关键词的搜索响应' };
+      code = 'response-invalid';
+      recordDiagnostic({ module, event: 'search-response', level: response.status === 200 ? 'normal' : 'warning', status: response.status });
+      return { value: coversFromResponse(parseSearchResponse(response)) };
     }, Date.now() + 45_000, '小红书图片搜索', signal);
     recordDiagnostic({ module, event: 'search-completed', level: 'normal', durationMs: duration() });
     return covers;

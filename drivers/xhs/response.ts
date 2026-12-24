@@ -22,7 +22,7 @@ export function noteId(raw: string) {
   return match[1];
 }
 
-export type SearchItem = { id: string; url: string; title: string };
+export type SearchItem = { id: string; url: string; title: string; noteUrl: string };
 
 export function parseSearchResponse({ status, text }: { status: number; text: string }): SearchItem[] {
   if (status !== 200 || !text || text.length > 2 * 1024 * 1024) invalid('未收到有效的小红书搜索响应，请检查登录和访问限制。');
@@ -53,29 +53,17 @@ export function parseSearchResponse({ status, text }: { status: number; text: st
     images.add(url);
     seen.add(id);
     const title = card.display_title ?? card.displayTitle ?? card.title;
-    result.push({ id, url, title: typeof title === 'string' ? title.slice(0, 200) : '' });
+    result.push({ id, url, title: typeof title === 'string' ? title.slice(0, 200) : '',
+      noteUrl: `${origin}/explore/${id}` });
   }
   if (result.length < 5) invalid('小红书搜索结果不足五张独立图文封面。');
   return result;
 }
 
-// 直接保留网站给出的完整笔记链接。只按笔记编号关联，不依赖瀑布流顺序或图片加载进度。
-export function matchNotes(items: SearchItem[], records: any[][]): Cover[] {
-  const links = new Map<string, string>();
-  const excluded = new Set<string>();
-  for (const [link, ad, video, cover] of records) {
-    if (!link?.url) continue;
-    const id = noteId(link.url);
-    if (video || /^(广告|赞助)$/.test(ad?.text?.trim())) excluded.add(id);
-    else if (cover) links.set(id, link.url);
-  }
-  const covers: Cover[] = [];
-  for (const { id, url, title } of items) {
-    if (excluded.has(id)) continue;
-    const noteUrl = links.get(id);
-    if (!noteUrl) continue;
-    covers.push({ url, noteUrl, title });
-    if (covers.length === 5) break;
-  }
-  return covers;
+// 笔记编号、类型和封面均来自已观察的搜索响应；详情链接按站点公开路由构造。
+export function coversFromResponse(items: SearchItem[]): Cover[] {
+  return items.slice(0, 5).map(({ id, url, title, noteUrl }) => {
+    noteId(noteUrl);
+    return { url, noteUrl, title };
+  });
 }

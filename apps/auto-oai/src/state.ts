@@ -8,7 +8,7 @@ import type { SiteAdapterError } from '@webos/driver-sdk/page';
 import type { Chat, Cover, SearchSelectors, VisionSelectors } from '@webos/driver-sdk/contracts';
 import type { ImageSettings } from '@webos/driver-sdk/creative-image';
 export type GenerationSelection = { driver: string; inputs?: 'all' | 'matched-high'; settings: Pick<ImageSettings, 'model' | 'imagePrompt' | 'aspectRatio' | 'imageCount'> };
-export type Selection = { source: string; filter?: string; paste?: string; extra: string; generation?: GenerationSelection };
+export type Selection = { source: string; filter?: string; extra: string; generation?: GenerationSelection };
 export type Generation = { index: number; stage: 'planned' | 'uploading' | 'submitting' | 'waiting' | 'done'; submissionId?: string; remoteId?: string; images?: string[] };
 
 const selectorKeys = ['card', 'cover', 'editor', 'send', 'composer', 'attachments', 'reply'] as const;

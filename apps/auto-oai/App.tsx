@@ -1,6 +1,6 @@
 import { LineIcon } from '@webos/ui/LineIcon'
 import { observeApps, openImageResult } from '@webos/runtime-sdk/client'
-import { sources, filters, pastes, generators, generationDriver, originalSource } from './src/drivers'
+import { sources, filters, generators, generationDriver, originalSource } from './src/drivers'
 import { locationHost } from './src/host'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { placeLines, precheckPlaces } from './src/workflow-data'
@@ -44,7 +44,6 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
   const [source, setSource] = useState('')
   const [filter, setFilter] = useState('')
   const selectedFilter = useRef('')
-  const [paste, setPaste] = useState('')
   const [generation, setGeneration] = useState<GenerationSelection>()
   const [extra, setExtra] = useState('')
   const fileInput = useRef<HTMLInputElement>(null)
@@ -63,7 +62,6 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
       selectedFilter.current = ''
       setFilter('')
     }
-    setPaste(value => filterAvailable && available.includes(value) ? value : '')
     setGeneration(value => {
       if (!value || !available.includes(value.driver)) return undefined
       return !filterAvailable && value.inputs === 'matched-high' ? { ...value, inputs: 'all' } : value
@@ -125,7 +123,7 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
   const target = filters.find(item => item.id === filter)
   const jobs = queue?.jobs ?? []
   const pending = jobs.filter(job => job.status === 'pending').length
-  const selection: Selection = { source, filter: filter || undefined, paste: paste || undefined, extra: extra.trim(), ...(generation && { generation }) }
+  const selection: Selection = { source, filter: filter || undefined, extra: extra.trim(), ...(generation && { generation }) }
   const models = generation ? generationDriver(generation.driver).service.models : []
   const model = models.find(item => item.id === generation?.settings.model)
   function changeGenerationDriver(id: string) {
@@ -207,22 +205,15 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
                   const id = event.target.value
                   selectedFilter.current = id
                   setFilter(id); setConsent(false)
-                  setPaste(pastes.some(item => item.id === id) ? id : '')
                   if (!id && generation?.inputs === 'matched-high') setGeneration(value => value && ({ ...value, inputs: 'all' }))
                 }}>
                   <option value="">不筛选</option>
                   {options(filters)}
                 </select>
               </label>
-              {filter && <label>图片交接
-                <select value={paste} disabled={locked} onChange={event => { setPaste(event.target.value); setConsent(false) }}>
-                  <option value="">请选择交接驱动</option>
-                  {options(pastes)}
-                </select>
-              </label>}
             </div>
             <label>图片生成
-              <select value={generation?.driver ?? ''} disabled={locked || (!!filter && !paste)} onChange={event => changeGenerationDriver(event.target.value)}>
+              <select value={generation?.driver ?? ''} disabled={locked} onChange={event => changeGenerationDriver(event.target.value)}>
                 <option value="">不生成</option>{options(generators)}
               </select>
             </label>
@@ -255,7 +246,7 @@ function AutoOaiApp({ host }: { host: LocationHost }) {
                 ? <button className="app-tool-button" disabled={busy} onClick={() => void perform(host.pause)}>
                     <LineIcon name="pause" />暂停</button>
                 : <button className="app-tool-button materials-start"
-                    disabled={busy || !pending || !source || (!!filter && !paste) || (!!filter || !!generation) && !consent || !!generation && !generation.settings.imagePrompt.trim()}
+                    disabled={busy || !pending || !source || (!!filter || !!generation) && !consent || !!generation && !generation.settings.imagePrompt.trim()}
                     onClick={() => void perform(() => host.start(selection, consent))}>
                     <LineIcon name="play" />{generation ? '开始批量生产' : filter ? '开始核验' : '收集物料'}</button>}
               {jobs.some(job => job.status === 'failed') && <button className="app-tool-button" disabled={locked}

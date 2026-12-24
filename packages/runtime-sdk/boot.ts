@@ -267,7 +267,7 @@ export function executeTopFrame(target: any, _world: string, func: any, args: an
   if (!func.operation) throw new Error('未声明的页面操作。');
   return func.operation(
     (op: string, input: any) =>
-      op === 'read-url' ? call('page.bind', target) : call('page.action', target, op, { ...input, core: pinned }),
+      op === 'read-url' ? call('page.bind', target) : Promise.reject(new Error('页面操作已禁用。')),
     ...args,
   );
 }
@@ -276,10 +276,6 @@ export const openSearchPage = (url: string, endpoint: string, addresses: string[
   call('search.open', url, endpoint, pinned, addresses);
 export const readSearchResponse = (tabId: number, documentId: string) => call('search.read', tabId, documentId);
 export const openSearchSource = (url: string, download: boolean) => call('search.source', url, download);
-
-export function executeImageAction(target: any, action: 'uploads' | 'request', input: any) {
-  return call('page.action', target, action, { ...input, core: pinned });
-}
 
 export const requestImageNetwork = (driver: string, operation: string, payload: unknown, account?: string) =>
   call('image-network.request', driver, { operation, payload, account, core: pinned });

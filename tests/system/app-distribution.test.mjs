@@ -90,8 +90,10 @@ test('signed catalog binds the versioned app assets and omits a revoked version'
   await assert.rejects(buildSampleDistribution({ ...options, sequence: 0 }), /sequence/);
 
   const bundles = await buildAppDistribution({ ...options, sequence: 3, revokedManifestDigests: [] });
-  const versions = new Map([['location-check', '0.0.3'], ['doubao-adapter', '0.0.3']]);
-  assert.ok(bundles.every(({ entry }) => entry.version === (versions.get(entry.id) ?? '0.0.1') && entry.requirements.minimumHostVersion === '0.0.1'));
+  const versions = new Map([['location-check', '0.0.4'], ['doubao-adapter', '0.0.4'], ['xhs-adapter', '0.0.2']]);
+  const minimumHostVersions = new Map([['location-check', '0.0.4'], ['doubao-adapter', '0.0.4'], ['xhs-adapter', '0.0.4']]);
+  assert.ok(bundles.every(({ entry }) => entry.version === (versions.get(entry.id) ?? '0.0.1')
+    && entry.requirements.minimumHostVersion === (minimumHostVersions.get(entry.id) ?? '0.0.1')));
   assert.deepEqual(bundles.map(bundle => bundle.entry.id), ['creative-image', 'doubao-adapter', 'fetcher', 'location-check', 'sandbox-sample', 'tec-creative', 'workspace-settings', 'xhs-adapter']);
   assert.deepEqual(document(await readFile(catalogFile)).workspace,
     { kernelApi: 1, osApi: 1, title: 'uNAS', apps: ['sandbox-sample'],

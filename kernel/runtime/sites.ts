@@ -1,7 +1,6 @@
 import { assertCoreReady } from '../loader/core-client';
 import { imageBytes, siteAccess } from './site-access';
-import { openSearchPage, readSearchResponse, stopSearchResponse, executeTopFrame, executeImageAction } from '../hal/browser';
-import { interact } from '../hal/document';
+import { openSearchPage, readSearchResponse, stopSearchResponse, executeTopFrame } from '../hal/browser';
 import type { Image } from '../loader/image';
 import { imageNetworkRequest } from '../hal/image-network';
 import { installedApps } from '../loader/manager';
@@ -133,39 +132,5 @@ export async function siteCall(image: Image, method: string, args: any[]) {
     return response;
   }
   if (method === 'page.bind') return executeTopFrame({ tabId }, 'ISOLATED', () => location.href, []);
-  if (
-    method === 'page.action' &&
-    a.documentIds?.length === 1 &&
-    ['read', 'paste', 'uploads', 'request'].includes(b)
-  ) {
-    if (b !== 'read') {
-      if (!owned.has(tabId) || active || pinned || !c.core?.wasmHash)
-        throw new Error('任务标签页的所有权已变化。');
-      await assertCoreReady(c.core);
-      const vision = b === 'uploads' || b === 'request';
-      const capability = b === 'paste' ? 'images.paste.v1' : vision ? 'ai.vision.v1' : undefined;
-      const currentOrigins = await authorizedOrigins(capability);
-      if (capability && !currentOrigins.includes(origin + '/*')) throw new Error('驱动未授权此站点。');
-      await allowed(url, currentOrigins);
-      if (b === 'paste') {
-        const files = c.files;
-        if (c.url !== url || !Array.isArray(files) || files.length < 1 || files.length > 10 ||
-            files.length !== c.required || new Set(files.map(file => file?.name)).size !== files.length ||
-            files.some(file => typeof file?.name !== 'string' || !/^[\w.-]{1,128}\.(?:png|jpe?g|webp|avif)$/i.test(file.name) ||
-              !/^image\/(jpeg|png|webp|avif)$/.test(file.type) || typeof file.base64 !== 'string' ||
-              !file.base64.length || file.base64.length > 4 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(file.base64)))
-          throw new Error('待粘贴的图片无效。');
-      }
-      const tab = await chrome.tabs.get(tabId);
-      if (!owned.has(tabId) || tab.active || tab.pinned || tab.url !== url || (tab.pendingUrl && tab.pendingUrl !== url)) throw new Error('任务标签页已变化。');
-    }
-    const target = { tabId, documentIds: [a.documentIds[0]] };
-    if (b === 'uploads' || b === 'request') {
-      if (c.url !== url) throw new Error('任务标签页已变化。');
-      const { form, names, body, token } = c;
-      return executeImageAction(target, b, { url, form, names, body, token });
-    }
-    return executeTopFrame(target, 'ISOLATED', interact, [origin, b, c]);
-  }
   throw new Error('未允许的页面操作。');
 }
